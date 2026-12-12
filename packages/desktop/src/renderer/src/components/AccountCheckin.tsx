@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AccountCheckin, AgentAccount } from '@antumi/protocol'
 import { t } from '../i18n'
-import { accountCheckinStatus, claimAccountCheckin } from '../core-store'
+import { accountCheckinStatus, claimAccountCheckin, useCore } from '../core-store'
 import { canClaimCheckin, canRetryCheckin, checkinDayChanged, checkinOutcomeText, checkinStatusText } from '../account-checkin'
 import { useNow } from '../usage-format'
 import { SettingsRow } from './SettingsControls'
@@ -18,6 +18,12 @@ export function AccountCheckinRow({ account }: { account: AgentAccount }) {
     lifetime.current = mounted.signal
     return () => mounted.abort()
   }, [])
+
+  // What core read or claimed for this account meanwhile (the daily claim, or another window), shown without asking again.
+  const rpc = useCore((s) => s.rpc)
+  useEffect(() => rpc?.on('accounts.checkinChanged', (changed) => {
+    if (changed.agent === agent && changed.id === id) setStatus(changed.status)
+  }), [rpc, agent, id])
 
   const reading = status === undefined || checkinDayChanged(status, now)
   useEffect(() => {
@@ -36,13 +42,13 @@ export function AccountCheckinRow({ account }: { account: AgentAccount }) {
     const result = await claimAccountCheckin(agent, id)
     if (signal?.aborted) return
     if (result && result.outcome !== 'failed') setStatus(result.status)
-    setFeedback(checkinOutcomeText(result))
+    setFeedback(checkinOutcomeText(result, agent))
     setClaiming(false)
   }
 
   const canClaim = canClaimCheckin(status, now)
   const canRetry = canRetryCheckin(status, now)
-  const text = status === null ? t('AgentAccounts.checkinFailed') : checkinStatusText(status, now)
+  const text = status === null ? t('AgentAccounts.checkinFailed') : checkinStatusText(status, now, agent)
   return (
     <SettingsRow
       label={t('AgentAccounts.checkinStatus')}

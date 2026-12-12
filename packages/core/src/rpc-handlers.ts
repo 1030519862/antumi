@@ -995,6 +995,7 @@ export function createRpcHandlers(
     'accounts.browserSignInState': async ({ agent, id }) => accountStore().browserSignInState(agent, id),
     'accounts.clearCredits': ({ agent, id }) => accountStore().clearCredits(agent, id),
     'accounts.setCheckin': ({ agent, id, checkin }) => accountStore().setCheckin(agent, id, checkin),
+    'accounts.setCheckinEnabled': ({ agent, enabled }) => accountStore().setCheckinEnabled(agent, enabled),
     'accounts.checkinStatus': ({ agent, id }) => accountStore().checkinStatus(agent, id),
     'accounts.claimCheckin': async ({ agent, id }) => {
       const result = await accountStore().claimCheckin(agent, id)
