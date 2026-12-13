@@ -15,7 +15,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { codexSpritesheetFile, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -536,7 +536,7 @@ export function createRpcHandlers(
         if (agentId) {
           const profile = profiles?.saved(agentId)
           if (!profile || !canBindWechatAgent(profile) || !isHome(conversations.get(id), profile)) throw new Rejection('wechat-binding-unavailable')
-        } else if (conversations.allowsBypass(id) || conversations.get(id).chatOptions?.permissionMode === 'bypass' ||
+        } else if (conversations.allowsBypass(id) || ['bypass', 'fullAccess', 'danger-full-access'].includes(conversations.get(id).chatOptions?.permissionMode ?? '') ||
             !conversations.stages(id).length) throw new Rejection('wechat-resume-permission')
       }
       beforeStart()
@@ -829,12 +829,24 @@ export function createRpcHandlers(
     'pets.install': ({ id }) => petLibrary().install(id),
     'pets.cancel': ({ id }) => { petLibrary().cancel(id); return OK },
     'pets.remove': ({ id }) => petLibrary().remove(id),
-    'pets.read': ({ id }) => petLibrary().read(id),
-    'pets.importLocal': ({ path, conflict, source }) => petLibrary().importLocal(path, conflict, source),
+    'pets.read': async ({ id }, connection) => {
+      const resource = await petLibrary().read(id)
+      if (isCodexPetResource(resource) && codexSpritesheetFile(resource.manifest) === 'spritesheet.png' && !connection.reads?.has(PET_PNG_READ)) {
+        throw new Rejection('pet-client-upgrade-required', 'PNG pets require a newer Antumi client')
+      }
+      return resource
+    },
+    'pets.importLocal': ({ path, conflict, source }, connection) => petLibrary().importLocal(path, conflict, source, connection.reads?.has(PET_PNG_READ) ?? false),
     'pets.scanLocal': () => petLibrary().scanLocal(),
     'pets.communitySearch': (params) => petLibrary().communitySearch(params),
-    'pets.communityPreview': (params) => petLibrary().communityPreview(params),
-    'pets.communityInstall': (params) => petLibrary().communityInstall(params),
+    'pets.communityPreview': async (params, connection) => {
+      const preview = await petLibrary().communityPreview(params)
+      if (preview.mimeType === 'image/png' && !connection.reads?.has(PET_PNG_READ)) {
+        throw new Rejection('pet-client-upgrade-required', 'PNG pet previews require a newer Antumi client')
+      }
+      return preview
+    },
+    'pets.communityInstall': (params, connection) => petLibrary().communityInstall(params, connection.reads?.has(PET_PNG_READ) ?? false),
     'system.hello': ({ client, reads }, connection) => {
       connection.reads = new Set(reads ?? [])
       if (client?.kind === 'mobile') mobileService().authorize(connection, client.deviceId)
@@ -902,7 +914,7 @@ export function createRpcHandlers(
     'mobile.cancelPairing': () => mobileService().cancelPairing(),
     'mobile.confirmPairing': ({ pairingId, access }) => mobileService().confirmPairing(pairingId, access),
     'mobile.setAccess': ({ deviceId, access }) => mobileService().setAccess(deviceId, access),
-    'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
+    'mobile.revoke': ({ deviceId }, connection) => mobileService().revoke(deviceId, connection),
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
     'mobile.setOfflineAlerts': (preferences, connection) => mobileService().setOfflineAlerts(connection, preferences),
@@ -1046,7 +1058,7 @@ export function createRpcHandlers(
     'tasks.startOptions': ({ id }) => service.startOptions(id),
     'tasks.move': async ({ id, status }) => {
       if (service.isLaunching(id)) throw new Rejection('run-in-progress')
-      if (service.get(id).squadId && status === 'done') await squads?.cancel(id)
+      if (service.get(id).squadId && status === 'done' && squads) return userTask(id, () => squads.complete(id))
       return userTask(id, () => service.move(id, status))
     },
     'tasks.redo': ({ id, reason }) => userTask(id, () => service.redo(id, reason)),
@@ -1093,7 +1105,7 @@ export function createRpcHandlers(
       // One that only reads is told so rather than fenced: the mode picked goes, by default its
       // agent's read-only one where it has one, as the composer offers first.
       const reading = profile?.capability === 'readOnly' && agentSupportsReadOnly(agent) ? agentDescriptor(agent).readOnlyMode : undefined
-      return conversations.create(agent, projectPaths, held === 'bypass' ? true : allowBypass, { permissionMode: permissionMode ?? held ?? reading,
+      return conversations.create(agent, projectPaths, held === 'bypass' || held === 'danger-full-access' ? true : allowBypass, { permissionMode: permissionMode ?? held ?? reading,
         model: model ?? profile?.model ?? undefined, effort: effort ?? (model && model !== profile?.model ? undefined : profile?.effort ?? undefined), worktree, branch, deferStart, deferWorkspace, helperOf,
         codingRulesDisabled: codingRulesDisabled ? true : undefined,
         codingRuleIds: codingRuleIds ?? undefined,
@@ -1132,6 +1144,27 @@ export function createRpcHandlers(
     },
     'todos.add': ({ id, ...group }) => todosOf(id).add(id, group),
     'todos.check': ({ id, groupId, itemId, done }) => todosOf(id).check(id, groupId, itemId, done),
+    'todos.checkMany': ({ items, done }) => {
+      if (!todos) throw new Rejection('todos-unavailable')
+      const valid: typeof items = []
+      const failed: Array<{ conversationId: string; groupId: string; itemId: string; reason: string }> = []
+      const known = new Map<string, boolean>()
+      for (const item of items) {
+        let exists = known.get(item.conversationId)
+        if (exists === undefined) {
+          try {
+            conversations.get(item.conversationId)
+            exists = true
+          } catch {
+            exists = false
+          }
+          known.set(item.conversationId, exists)
+        }
+        if (exists) valid.push(item)
+        else failed.push({ ...item, reason: 'conversation-not-found' })
+      }
+      return { failed: [...failed, ...(valid.length > 0 ? todos.checkMany(valid, done) : [])] }
+    },
     'todos.edit': ({ id, groupId, itemId, text }) => todosOf(id).edit(id, groupId, itemId, text),
     'todos.remove': ({ id, groupId, itemId }) => todosOf(id).remove(id, groupId, itemId),
     'conversations.setArchived': ({ id, archived }) => { notChannel(id); return conversations.setArchived(id, archived) },
