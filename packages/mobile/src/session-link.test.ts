@@ -3050,6 +3050,42 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     await session.disconnect()
   })
 
+  it('preserves pending draft edits and clears across a computer switch during restore', async () => {
+    const now = Date.now()
+    let stored: StoredDrafts = {
+      edit: { text: 'before edit', images: [], updatedAt: now },
+      clear: { text: 'before clear', images: [], updatedAt: now },
+      keep: { text: 'untouched', images: [], updatedAt: now }
+    }
+    const restoring = deferred<StoredDrafts>()
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer, other])
+    vi.mocked(readDrafts).mockImplementation(async (key) => key === computer.key ? stored : {})
+    vi.mocked(readDrafts).mockReturnValueOnce(restoring.promise)
+    vi.mocked(writeDrafts).mockImplementation(async (key, drafts) => {
+      if (key === computer.key) stored = { ...drafts }
+    })
+    transport.mockResolvedValueOnce(link().connection)
+      .mockResolvedValueOnce(link().connection)
+      .mockResolvedValueOnce(link().connection)
+
+    await session.boot()
+    await vi.waitFor(() => expect(readDrafts).toHaveBeenCalledWith(computer.key))
+    session.setDraftText('edit', 'new edit')
+    session.setDraft('clear', () => session.EMPTY_DRAFT)
+    await session.connect(other.key)
+    expect(session.useSession.getState().drafts).toEqual({})
+
+    const returning = session.connect(computer.key)
+    restoring.resolve(stored)
+    await returning
+    expect(session.useSession.getState().drafts).toEqual({
+      edit: { text: 'new edit', images: [] },
+      keep: { text: 'untouched', images: [] }
+    })
+    expect(stored.keep?.updatedAt).toBe(now)
+    expect(stored.clear).toBeUndefined()
+  })
+
   it('queues draft deletion behind suspended writes on unpair and revocation so the file cannot be recreated', async () => {
     const files = new Map<string, StoredDrafts>()
     const firstWriteGate = deferred<void>()

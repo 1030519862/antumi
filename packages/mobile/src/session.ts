@@ -160,13 +160,11 @@ let attempt = 0
 let cacheTimer: ReturnType<typeof setTimeout> | null = null
 let draftTimer: ReturnType<typeof setTimeout> | null = null
 let pendingDraftComputer: string | null = null
-let draftSession = 0
-let draftRestoringFor: string | null = null
-let draftPendingAfterRestore = false
+let draftRestore: { computerKey: string; reading: Promise<StoredDrafts>; dirty: boolean } | null = null
 const draftTimes = new Map<string, number>()
 const draftTouched = new Set<string>()
 const draftEpochs = new Map<string, number>()
-let draftWrites = Promise.resolve()
+const draftWrites = new Map<string, Promise<void>>()
 let backgroundAt: number | null = null
 // A conversation can be open in more than one place at once: a chat screen and the caller's
 // handed-out card. Only the last watcher may stop the server-side watch.
@@ -478,13 +476,13 @@ export async function boot(): Promise<void> {
   if (first.paused) {
     clearOfflineTimer()
     discardOfflineNotice(first)
-    if (first.paused === 'disconnected') draftRestoringFor = first.key
+    if (first.paused === 'disconnected') startDraftRestore(first.key)
     useSession.setState({ current: first.key, status: first.paused })
     if (first.paused === 'disconnected') await showCached(first.key, generation)
   } else if (mayConnect()) {
     void connectComputer(first, false)
   } else {
-    draftRestoringFor = first.key
+    startDraftRestore(first.key)
     useSession.setState({ current: first.key })
     applyOfflineSettings()
     void loadOfflineNotice(first)
@@ -874,7 +872,7 @@ export async function disconnect(): Promise<void> {
 }
 
 async function showCached(computerKey: string, owner: number): Promise<void> {
-  const restoreSession = draftSession
+  const restore = draftRestore
   const cachePromise = readCache(computerKey, {
     conversation: (raw) => Conversation.safeParse(raw).data ?? null,
     item: (raw) => ChatItem.safeParse(raw).data ?? null
@@ -885,9 +883,9 @@ async function showCached(computerKey: string, owner: number): Promise<void> {
       chats: Object.fromEntries(Object.entries(cached.chats).map(([id, items]) => [id, { items, before: null, truncated: true }]))
     })
   })
-  const draftsPromise = readQueuedDrafts(computerKey).then((restoredDrafts) => {
+  const draftsPromise = restore?.computerKey === computerKey ? restore.reading.then((restoredDrafts) => {
     const currentState = useSession.getState()
-    if (draftSession !== restoreSession || currentState.current !== computerKey || currentState.status === 'revoked' || forgetting.has(computerKey)) return
+    if (draftRestore !== restore || currentState.current !== computerKey || currentState.status === 'revoked' || forgetting.has(computerKey)) return
     useSession.setState((state) => {
       for (const [id, stored] of Object.entries(restoredDrafts)) {
         if (!draftTouched.has(id) && !(id in state.drafts)) draftTimes.set(id, stored.updatedAt)
@@ -896,12 +894,9 @@ async function showCached(computerKey: string, owner: number): Promise<void> {
         drafts: mergeRestoredDrafts(state.drafts, restoredDrafts, draftTouched)
       }
     })
-    if (draftRestoringFor === computerKey) draftRestoringFor = null
-    if (draftPendingAfterRestore) {
-      draftPendingAfterRestore = false
-      flushDraftsNow(computerKey)
-    }
-  })
+    draftRestore = null
+    if (restore.dirty) flushDraftsNow(computerKey)
+  }) : undefined
   await Promise.all([cachePromise, draftsPromise])
 }
 
@@ -971,9 +966,9 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
   handshake = abort
   if (switching || explicit) attempt = 0
   if (switching) {
-    if (previous && pendingDraftComputer === previous.key) flushDraftsNow(previous.key)
+    flushDraftsBeforeSwitch()
     resetDraftTracking()
-    draftRestoringFor = computerKey
+    startDraftRestore(computerKey)
     stopBackground()
     clearImages()
     watched.clear()
@@ -1603,30 +1598,51 @@ function draftEpochOf(computerKey: string): number {
   return draftEpochs.get(computerKey) ?? 0
 }
 
-function enqueueDraftOp(op: () => void | Promise<void>): Promise<void> {
-  const next = draftWrites.catch(() => {}).then(op).catch(() => {})
-  draftWrites = next
+function enqueueDraftOp(computerKey: string, op: () => void | Promise<void>): Promise<void> {
+  const next = (draftWrites.get(computerKey) ?? Promise.resolve()).then(op).catch(() => {})
+  draftWrites.set(computerKey, next)
+  void next.then(() => {
+    if (draftWrites.get(computerKey) === next) draftWrites.delete(computerKey)
+  })
   return next
 }
 
 function enqueueDropDrafts(computerKey: string): Promise<void> {
   cancelPendingDrafts(computerKey)
   draftEpochs.set(computerKey, draftEpochOf(computerKey) + 1)
-  return enqueueDraftOp(() => dropDrafts(computerKey))
+  return enqueueDraftOp(computerKey, () => dropDrafts(computerKey))
 }
 
-async function readQueuedDrafts(computerKey: string): Promise<StoredDrafts> {
-  await draftWrites.catch(() => {})
-  return readDrafts(computerKey).catch((): StoredDrafts => ({}))
+function startDraftRestore(computerKey: string): void {
+  const reading = (draftWrites.get(computerKey) ?? Promise.resolve())
+    .then(() => readDrafts(computerKey)).catch((): StoredDrafts => ({}))
+  draftRestore = { computerKey, reading, dirty: false }
 }
 
 function resetDraftTracking(): void {
-  draftSession++
   cancelPendingDrafts()
   draftTimes.clear()
   draftTouched.clear()
-  draftRestoringFor = null
-  draftPendingAfterRestore = false
+  draftRestore = null
+}
+
+function flushDraftsBeforeSwitch(): void {
+  const state = useSession.getState()
+  const restore = draftRestore
+  if (restore?.computerKey === state.current && restore.dirty) {
+    const edits = snapshotStoredDrafts(state.drafts)
+    const touched = new Set(draftTouched)
+    const epoch = draftEpochOf(restore.computerKey)
+    // Queue before switching so returning to this computer reads the merged drafts.
+    void enqueueDraftOp(restore.computerKey, async () => {
+      const stored = await restore.reading
+      if (draftEpochOf(restore.computerKey) !== epoch || forgetting.has(restore.computerKey)) return
+      const untouched = Object.fromEntries(Object.entries(stored).filter(([id]) => !touched.has(id)))
+      await writeDrafts(restore.computerKey, { ...untouched, ...edits })
+    })
+  } else if (pendingDraftComputer && pendingDraftComputer === state.current) {
+    flushDraftsNow(pendingDraftComputer)
+  }
 }
 
 function flushDraftsNow(computerKey?: string | null): void {
@@ -1638,13 +1654,10 @@ function flushDraftsNow(computerKey?: string | null): void {
   pendingDraftComputer = null
   const state = useSession.getState()
   if (!target || forgetting.has(target) || state.status === 'revoked' || state.current !== target) return
-  if (draftRestoringFor === target) {
-    if (draftTouched.size > 0) draftPendingAfterRestore = true
-    return
-  }
+  if (draftRestore?.computerKey === target) return
   const stored = snapshotStoredDrafts(state.drafts)
   const epoch = draftEpochOf(target)
-  void enqueueDraftOp(() => {
+  void enqueueDraftOp(target, () => {
     if (draftEpochOf(target) !== epoch || forgetting.has(target)) return
     return writeDrafts(target, stored)
   })
@@ -1654,8 +1667,8 @@ function saveDraftsSoon(immediate = false): void {
   const state = useSession.getState()
   const current = state.current
   if (!current || forgetting.has(current) || state.status === 'revoked') return
-  if (draftRestoringFor === current) {
-    draftPendingAfterRestore = true
+  if (draftRestore?.computerKey === current) {
+    draftRestore.dirty = true
     return
   }
   if (immediate) {
@@ -2280,8 +2293,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
-    const activeComputer = useSession.getState().current
-    if (activeComputer && pendingDraftComputer === activeComputer) flushDraftsNow(activeComputer)
+    flushDraftsBeforeSwitch()
     resetDraftTracking()
     if (replaced?.paused === 'revoked') void enqueueDropDrafts(code.key)
     useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
@@ -2395,8 +2407,7 @@ export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view',
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
-    const activeComputer = useSession.getState().current
-    if (activeComputer && pendingDraftComputer === activeComputer) flushDraftsNow(activeComputer)
+    flushDraftsBeforeSwitch()
     resetDraftTracking()
     if (replaced?.paused === 'revoked') void enqueueDropDrafts(code.key)
     useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
