@@ -709,6 +709,10 @@
       "value": "默认"
     },
     {
+      "name": "mode_dsh_workspace_write",
+      "value": "工作区内修改"
+    },
+    {
       "name": "mode_dsh_acceptedits",
       "value": "自动"
     },
@@ -721,8 +725,20 @@
       "value": "只读"
     },
     {
+      "name": "mode_dsh_read_only",
+      "value": "仅可查看"
+    },
+    {
       "name": "mode_dsh_bypass",
       "value": "全部放行"
+    },
+    {
+      "name": "mode_dsh_danger_full_access",
+      "value": "完全权限"
+    },
+    {
+      "name": "mode_dsh_auto",
+      "value": "自动审查"
     },
     {
       "name": "mode_antigravity_ask",
@@ -2465,6 +2481,14 @@
       "value": "在项目沙箱内编辑和运行命令；扩大权限前先问你"
     },
     {
+      "name": "mode_desc_dsh_workspace_write",
+      "value": "在项目沙箱内编辑和运行命令；扩大权限前先问你"
+    },
+    {
+      "name": "mode_desc_dsh_auto",
+      "value": "由 DeepSeek Harness 自动审查工具操作"
+    },
+    {
       "name": "mode_desc_dsh_acceptedits",
       "value": "在项目里编辑和运行命令；越界操作直接拒绝，不会停下来问"
     },
@@ -2477,7 +2501,15 @@
       "value": "只读和搜索文件，拒绝修改及有副作用的工具"
     },
     {
+      "name": "mode_desc_dsh_read_only",
+      "value": "只读和搜索文件，拒绝修改及有副作用的工具"
+    },
+    {
       "name": "mode_desc_dsh_bypass",
+      "value": "不限制文件访问，也不请求工具审批"
+    },
+    {
+      "name": "mode_desc_dsh_danger_full_access",
       "value": "不限制文件访问，也不请求工具审批"
     },
     {

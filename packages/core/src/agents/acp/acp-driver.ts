@@ -283,10 +283,18 @@ export class AcpDriver implements ChatDriver {
 
   private get name(): string { return this.dialect.name }
   private id(name: string): string { return `${this.dialect.idPrefix}-${name}` }
-  private antumiMode(mode: string): ChatPermissionMode | null { return CHAT_PERMISSION_MODES.find((antumi) => this.dialect.modes[antumi] === mode) ?? null }
+  private antumiMode(mode: string): ChatPermissionMode | null {
+    return CHAT_PERMISSION_MODES.find((antumi) => this.dialect.modes[antumi] === mode || this.dialect.legacyModes?.[antumi] === mode) ?? null
+  }
   private nativeMode(mode: string): string {
     const known = ChatPermissionMode.safeParse(mode)
-    return (known.success ? this.dialect.modes[known.data] : undefined) ?? mode
+    if (!known.success) return mode
+    const native = this.dialect.modes[known.data] ?? mode
+    const legacy = this.dialect.legacyModes?.[known.data]
+    if (!legacy) return native
+    const config = this.config.find((entry) => entry.category === 'mode')
+    const offered = config ? valuesOf(config) : []
+    return !offered.some((entry) => entry.value === native) && offered.some((entry) => entry.value === legacy) ? legacy : native
   }
   private hasMode(mode: string): boolean {
     const known = ChatPermissionMode.safeParse(mode)

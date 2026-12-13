@@ -21,7 +21,7 @@ export type ChatTurnActivity = z.infer<typeof ChatTurnActivity>
 // on-request) · plan: read and plan only · auto: the agent's own judgement · readOnly: a read-only
 // sandbox · bypass: nothing asked, nothing sandboxed.
 export const COMMON_PERMISSION_MODES = ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass'] as const
-export const CHAT_PERMISSION_MODES = [...COMMON_PERMISSION_MODES, 'dontAsk', 'fullAccess'] as const
+export const CHAT_PERMISSION_MODES = [...COMMON_PERMISSION_MODES, 'dontAsk', 'fullAccess', 'workspace-write', 'read-only', 'danger-full-access'] as const
 export const ChatPermissionMode = z.enum(CHAT_PERMISSION_MODES)
 export type ChatPermissionMode = z.infer<typeof ChatPermissionMode>
 

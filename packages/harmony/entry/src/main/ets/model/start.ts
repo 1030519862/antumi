@@ -54,7 +54,8 @@ export const AGENT_ORDER = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh'
 
 // The modes an agent starts in with this model: its own, auto where the model takes it, then
 // bypass where the agent has one (protocol's startModes).
-export function startModes(agent: string, model: StartModel | null): string[] {
+export function startModes(agent: string, model: StartModel | null, nativeDshPresets = false): string[] {
+  if (agent === 'dsh' && nativeDshPresets) return ['workspace-write', 'read-only', 'plan', 'danger-full-access']
   const known = AGENTS[agent]
   if (known === undefined) return ['ask']
   const out = known.startModes.slice()
@@ -66,6 +67,7 @@ export function startModes(agent: string, model: StartModel | null): string[] {
 export function defaultStartMode(agent: string, offered: string[]): string {
   const known = AGENTS[agent]
   if (known === undefined) return offered.length > 0 ? offered[0] : 'ask'
+  if (agent === 'dsh' && offered.includes('workspace-write')) return 'workspace-write'
   return offered.indexOf(known.defaultStartMode) >= 0 ? known.defaultStartMode : known.startModes[0]
 }
 
@@ -164,7 +166,7 @@ export function resolveStartMode(agent: string, offered: string[], picked: strin
 // lets the agent do anything, else muted (the new page shows a muted one only in the mode's sheet).
 export function modeNoteTone(choice: StartModeChoice): string {
   if (choice.fallbackFrom !== null) return 'waiting'
-  return choice.mode === 'bypass' || choice.mode === 'fullAccess' ? 'danger' : 'muted'
+  return choice.mode === 'bypass' || choice.mode === 'fullAccess' || choice.mode === 'danger-full-access' ? 'danger' : 'muted'
 }
 
 export interface ModeNote {
