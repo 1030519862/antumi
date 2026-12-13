@@ -1825,6 +1825,7 @@ export const MESSAGES = {
   "InstalledAgentsSettings.backendAuto": {"zh":"自动","en":"Auto"},
   "InstalledAgentsSettings.backendActive": {"zh":"当前使用：{active} · 切换后对新对话生效","en":"Active: {active} · applies to new conversations"},
   "InstalledAgentsSettings.backendHint": {"zh":"切换后对新对话生效；已有会话保持原后端。","en":"Applies to new conversations; existing chats stay on their current backend."},
+  "InstalledAgentsSettings.backendUpgradeHint": {"zh":"检测到本机已安装 {preferred}，可在上方切换（对新对话生效）。","en":"{preferred} is installed on this machine. You can switch above (applies to new conversations)."},
   "InstalledAgentsSettings.details": {"zh": "详情", "en": "Details"},
   "InstalledAgentsSettings.ready": {"zh": "已就绪", "en": "Ready"},
   "InstalledAgentsSettings.needsSignIn": {"zh": "需登录", "en": "Sign-in required"},
@@ -5902,6 +5903,9 @@ export const MESSAGES = {
   "DiscussionAttachments.uploading": {"zh": "正在上传文本文件…", "en": "Uploading text files…"},
   "DiscussionDraft.imagesStayBehind": {"zh": "单人会话草稿中仍保留已添加的 {count} 张图片。", "en": "The one-agent draft still has its {count} {count, plural, one {image} other {images}}."},
   "DiscussionDraft.membersReadOnly": {"zh": "成员只读", "en": "Read-only members"},
+  "ChatOptionsBar.permissionUnavailableInSession": {"zh": "当前会话无法切换到完全权限，已保留当前权限模式。", "en": "Full access is unavailable in this conversation. Your current permission mode is still active."},
+  "DiscussionDraft.permissionRequiresProtectedAttachments": {"zh": "群聊需要保护附件目录。请选另一种权限模式。", "en": "Group chats protect their attachments. Choose another permission mode."},
+  "DiscussionDraft.memberPermissionBlocked": {"zh": "请为「{name}」选择群聊可用的权限模式。", "en": "Choose a permission mode available in group chats for {name}."},
   "DiscussionDraft.membersReadOnlyHint": {"zh": "讨论规则要求成员只读：可以读所选项目的代码，不改文件、不执行计划。权限模式只决定它们是否先问你", "en": "The discussion's rules keep members read-only: they read the projects' code but do not edit files or run plans. The permission mode only decides whether they ask you first"},
   "DiscussionDraft.newGroupChat": {
     "zh": "新群聊",
@@ -14169,9 +14173,13 @@ export const MESSAGES = {
     "zh": "规划用的只读副本",
     "en": "Read-only planning checkout"
   },
+  "worktreeGroups.sameTree": {
+    "zh": "内容与 {into} 的 {commit} 一致",
+    "en": "Contents match {commit} on {into}"
+  },
   "worktreeGroups.commitsNotMergedInto": {
-    "zh": "{count} 个提交还没合进 {into}",
-    "en": "{count} {count, plural, one {commit} other {commits}} not merged into {into}"
+    "zh": "{count} 个提交不在 {into} 的历史中",
+    "en": "{count} {count, plural, one {commit} other {commits}} outside the history of {into}"
   },
   "worktreeGroups.mergedInto": {
     "zh": "已合进 {into}",
