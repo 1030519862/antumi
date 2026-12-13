@@ -324,7 +324,7 @@ export class AgentProfileService {
   }
   deliverySource(): DelegationResultSource {
     return {
-      name: 'agent', parents: () => [...new Set(this.store.calls().filter((call) => agentCallOpen(call) || !call.delivered).map((call) => call.parentId))],
+      name: 'agent', parents: () => this.store.pendingParents(),
       pending: (id) => this.store.calls(id).filter((call) => !agentCallOpen(call) && !call.delivered).map((call) => ({
         source: 'agent', key: call.id, version: call.attempt,
         body: { kind: 'agent', callId: call.id, name: call.profile.name, state: call.state, result: call.result?.slice(0, 20000) ?? null, error: call.error, ...resumedNote(call), ...worktreeNote(call) }
@@ -621,8 +621,7 @@ export class AgentProfileService {
       name: call.profile.name, roots, ...(call.parentId === parent.id ? { own: true } : {})
     }))
   }
-  // Active non-read-only calls with their writable roots, pre-filtered from SQLite so delivery
-  // checks do not scan completed history.
+  // Filter before looking up parents: each lookup reads that parent's delegation history.
   private activeWriters(): { call: AgentCall; roots: string[] }[] {
     return this.store.underwayCalls().flatMap((call) => {
       const owner = !call.readOnly && underway(call) ? this.lookup(call.parentId) : null
@@ -820,8 +819,7 @@ export class AgentProfileService {
     return this.serially(async () => {
       if (this.closed) return
       await this.refreshHomes()
-      const parents = new Set(this.store.calls().filter((call) => agentCallOpen(call) || !call.delivered).map((call) => call.parentId))
-      for (const id of parents) await this.advance(id)
+      for (const id of this.store.pendingParents()) await this.advance(id)
     })
   }
   private async advance(id: string): Promise<void> {
@@ -890,10 +888,8 @@ export class AgentProfileService {
       // What it would edit, against every edit under way: another member's, or a conversation's
       // (a member's own conversation stands in the caller's directories; its call says where it edits).
       const roots = this.writableRoots(call, current)
-      if (roots.length && (this.store.calls().some((each) => {
-        const owner = this.lookup(each.parentId)
-        return each.id !== call.id && !each.readOnly && underway(each) && owner && overlapping(this.writableRoots(each, owner), roots)
-      }) || this.chats.listAll().some((other) => other.id !== id && !other.agentCallId && !other.workspaceReadOnly && this.working(other) && overlapping(conversationRoots(other), roots)))) {
+      if (roots.length && (this.activeWriters().some((writer) => writer.call.id !== call.id && overlapping(writer.roots, roots))
+        || this.chats.listAll().some((other) => other.id !== id && !other.agentCallId && !other.workspaceReadOnly && this.working(other) && overlapping(conversationRoots(other), roots)))) {
         this.waitOn([call], 'writer')
         continue
       }
