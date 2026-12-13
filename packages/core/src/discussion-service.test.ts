@@ -490,6 +490,17 @@ describe('DiscussionService', () => {
     }
   })
 
+  it('keeps each CodeBuddy-family member’s native permission choice', async () => {
+    const discussion = await discussions.create(fields())
+    await until(() => state(discussion.id) === 'done')
+    for (const [agent, permissionMode] of [['codebuddy', 'dontAsk'], ['workbuddy', 'fullAccess']] as const) {
+      const joined = await discussions.addMember(discussion.id, { agent, name: agent, permissionMode })
+      const member = by(joined, agent)
+      expect(member.permissionMode).toBe(permissionMode)
+      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe(permissionMode)
+    }
+  })
+
   it('refuses a mode the member\'s agent does not offer, making nothing', async () => {
     await expect(discussions.create(fields({ members: [{ agent: 'claude', name: 'Ann', permissionMode: 'readOnly' }, { agent: 'claude', name: 'Bob' }], chair: 1 })))
       .rejects.toMatchObject({ reason: 'chat-option-invalid' })

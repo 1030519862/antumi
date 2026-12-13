@@ -32,6 +32,7 @@ export function globalPermissionModeLabel(mode: ChatPermissionMode): string {
     case 'plan': return t('SettingsPage.defaultPermissionPlan')
     case 'readOnly': return t('SettingsPage.defaultPermissionReadOnly')
     case 'bypass': return t('SettingsPage.defaultPermissionBypass')
+    default: return mode
   }
 }
 
@@ -43,6 +44,7 @@ export function globalPermissionModeDescription(mode: ChatPermissionMode): strin
     case 'plan': return t('SettingsPage.defaultPermissionPlanDescription')
     case 'readOnly': return t('SettingsPage.defaultPermissionReadOnlyDescription')
     case 'bypass': return t('SettingsPage.defaultPermissionBypassDescription')
+    default: return ''
   }
 }
 
@@ -58,7 +60,7 @@ export function modeOptions(agent: AgentKind, modes: readonly string[], offered:
 
 // Only the modes worth a second look stand out: planning, and running with nothing asked.
 export function modeTone(mode: string | null): string | undefined {
-  return mode === 'plan' || mode === 'bypass' ? mode : undefined
+  return mode === 'fullAccess' ? 'bypass' : mode === 'plan' || mode === 'bypass' ? mode : undefined
 }
 
 // Shared with core, which starts runs nobody watches in them (unattendedPermission), and the phone.
@@ -141,6 +143,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const running = conversation.sessionId !== null
   const switchingPermission = usePermissionSwitching(id) !== null
   const providerSwitchable = useCore((s) => switchesProvider(conversation, s.rpc?.features ?? []))
+  const nativeModes = useCore((s) => s.rpc?.features.includes('codebuddy-native-permission-modes') ?? false)
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const [switchingProvider, setSwitchingProvider] = useState(false)
   const providers = useCore((s) => s.modelProviders)
@@ -173,7 +176,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const offered = (running
     ? (state?.permissionModes ?? [])
     : nextStartModes(agent, state?.permissionModes ?? [], availableModels.find((each) => each.isDefault), activeBackend, Boolean(conversation.planOnly), Boolean(activeProvider))
-  ).filter((mode) => (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || squadTeamModes(true).some((each) => each === mode)))
+  ).filter((mode) => (nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess')) && (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || squadTeamModes(true).some((each) => each === mode)))
   const model = availableModels.find((each) => each.id === modelId)
   const modes = withCurrent(offered, permissionMode)
   const models = model || !modelId

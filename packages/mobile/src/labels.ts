@@ -14,7 +14,7 @@ export function modeDescription(agent: AgentKind, mode: string): string | null {
 }
 
 export function globalPermissionModeName(mode: ChatPermissionMode): string {
-  return strings.permissionModeNames[mode]
+  return mode === 'dontAsk' || mode === 'fullAccess' ? mode : strings.permissionModeNames[mode]
 }
 
 // A path the agent named, shown from the conversation's project rather than from the root;

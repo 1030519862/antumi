@@ -168,7 +168,9 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   const models = catalogs[key]?.models ?? []
   const model = models.find((each) => each.id === pick.model) ?? models.find((each) => each.isDefault) ?? models[0] ?? null
   const onProvider = Boolean(selected && providerEndpoint(selected, agent))
+  const nativeModes = features.includes('codebuddy-native-permission-modes')
   const modes = startModes(agent, model ?? undefined, from.backend, onProvider)
+    .filter((mode) => nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess'))
   const efforts = model?.efforts ?? []
   // Codex's speed tiers on its own account; unpicked, the computer starts at Codex's default.
   const serviceTiers = serviceTierChoices(features, agent, Boolean(providerId), model)
@@ -262,7 +264,7 @@ export function startModeNote(agent: AgentKind, options: StartOptions): { text: 
         description: description ?? ''
       })
     : description
-  return { text, tone: options.defaultModeFallback ? 'waiting' : options.mode === 'bypass' ? 'danger' : 'muted' }
+  return { text, tone: options.defaultModeFallback ? 'waiting' : options.mode === 'bypass' || options.mode === 'fullAccess' ? 'danger' : 'muted' }
 }
 
 // The choices for one of the start options, in a sheet. modes: those offered, when fewer than the agent's.
@@ -297,12 +299,12 @@ export function StartOptionsGroup({ agent, options }: { agent: AgentKind; option
       <ProviderChoice agent={agent} value={options.modelProvider} onChange={options.pickProvider} />
       <ListGroup title={t('options')}>
         <ListRow
-          leading={<ShieldCheck size={20} color={options.mode === 'bypass' ? theme.danger : theme.textMuted} strokeWidth={1.8} />}
+          leading={<ShieldCheck size={20} color={options.mode === 'bypass' || options.mode === 'fullAccess' ? theme.danger : theme.textMuted} strokeWidth={1.8} />}
           title={t('permissionMode')}
           subtitle={note.text}
           subtitleTone={note.tone}
           subtitleLines={3}
-          trailing={value(modeName(agent, options.mode), options.mode === 'bypass' ? theme.danger : theme.textMuted)}
+          trailing={value(modeName(agent, options.mode), options.mode === 'bypass' || options.mode === 'fullAccess' ? theme.danger : theme.textMuted)}
           onPress={() => setPicking('mode')}
         />
         {options.loading || options.models.length > 0 ? (

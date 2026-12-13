@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { agentDescriptor, ChatPermissionMode, heldMode, startModes, type AgentKind, type AgentProfile, type ChatModel } from '@antumi/protocol'
 import { t } from '../i18n'
+import { useCore } from '../core-store'
 import { memberMode } from '../discussion-member-mode'
 import { modeDescription, modeOptions, modeTone, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
@@ -57,7 +58,9 @@ export function MemberModePicker({ agent, model, onProvider, loading, value, dis
 // A group chat member's: what the user picked, else the mode the saved agent it is holds it to,
 // else the one its agent asks least in.
 export function DiscussionMemberModePicker({ profile, ...props }: Props & { profile?: Pick<AgentProfile, 'permissions' | 'delegationMode'> | null }) {
+  const nativeModes = useCore((s) => s.rpc?.features.includes('codebuddy-native-permission-modes') ?? false)
+  const bypass = agentDescriptor(props.agent).bypassWithReferences !== false
   return <MemberModePicker {...props}
-    offer={agentDescriptor(props.agent).bypassWithReferences === false ? (modes) => modes.filter((mode) => mode !== 'bypass') : undefined}
+    offer={(modes) => modes.filter((mode) => (bypass || mode !== 'bypass') && (nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess')))}
     settle={(offered) => memberMode(props.agent, offered, props.value ?? (profile ? heldMode(profile, offered) : null))} />
 }

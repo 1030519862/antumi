@@ -536,7 +536,7 @@ export function createRpcHandlers(
         if (agentId) {
           const profile = profiles?.saved(agentId)
           if (!profile || !canBindWechatAgent(profile) || !isHome(conversations.get(id), profile)) throw new Rejection('wechat-binding-unavailable')
-        } else if (conversations.allowsBypass(id) || conversations.get(id).chatOptions?.permissionMode === 'bypass' ||
+        } else if (conversations.allowsBypass(id) || ['bypass', 'fullAccess'].includes(conversations.get(id).chatOptions?.permissionMode ?? '') ||
             !conversations.stages(id).length) throw new Rejection('wechat-resume-permission')
       }
       beforeStart()

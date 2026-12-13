@@ -31,6 +31,7 @@ export class StartPick {
   from: string | null = null;
   // The computer's default mode for a new conversation; null for none, and for a task.
   defaultMode: string | null = null;
+  nativeModes: boolean = false;
 
   shownModel(): StartModel | null {
     const models = this.models ?? [];
@@ -38,7 +39,8 @@ export class StartPick {
   }
 
   modes(): string[] {
-    return this.agent === null ? [] : startModes(this.agent, this.shownModel());
+    return this.agent === null ? [] : startModes(this.agent, this.shownModel())
+      .filter((mode: string) => this.nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess'));
   }
 
   modeChoice(): StartModeChoice {

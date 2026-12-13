@@ -263,7 +263,9 @@ export function ConversationDraft() {
   const efforts = model?.efforts ?? []
   // A mode the model or settings no longer allow falls back to that agent's available default.
   const activeBackend = useAgentBackend(agent, onProvider)
-  const offeredModes = agent ? startModes(agent, model, activeBackend, onProvider) : []
+  const nativeModes = rpc?.features.includes('codebuddy-native-permission-modes')
+  const offeredModes = agent ? startModes(agent, model, activeBackend, onProvider)
+    .filter((mode) => nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess')) : []
   const investigationModes = usePreferences((s) => s.investigationModes)
   const reading = agent && issue ? investigationMode(agent, offeredModes, investigationModes[agent]) : null
   const globalDefaultPermission = useCore((s) => s.chatSettings?.defaultPermissionMode)
@@ -311,9 +313,9 @@ export function ConversationDraft() {
             ? t('ConversationDraft.defaultPermissionFallbackWithDescription', { requested: globalPermissionModeLabel(fallbackFrom), agent: agentLabel(agent), actual: modeLabel(agent, mode), description: currentModeDescription })
             : t('ConversationDraft.defaultPermissionFallback', { requested: globalPermissionModeLabel(fallbackFrom), agent: agentLabel(agent), actual: modeLabel(agent, mode) })
         }
-      : (mode === 'acceptEdits' || mode === 'auto' || mode === 'bypass') && currentModeDescription
+      : (mode === 'acceptEdits' || mode === 'auto' || mode === 'bypass' || mode === 'dontAsk' || mode === 'fullAccess') && currentModeDescription
         ? {
-            tone: mode === 'bypass' ? ('bypass' as const) : undefined,
+            tone: mode === 'bypass' || mode === 'fullAccess' ? ('bypass' as const) : undefined,
             text: t('ConversationDraft.permissionModeSummary', { mode: modeLabel(agent, mode), description: currentModeDescription })
           }
         : null

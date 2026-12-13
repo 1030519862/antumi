@@ -205,6 +205,7 @@ struct NewPage {
   private pickAgent(agent: string): void {
     const pick = new StartPick();
     pick.agent = agent;
+    pick.nativeModes = (this.live()?.welcome?.features.indexOf('codebuddy-native-permission-modes') ?? -1) >= 0;
     pick.defaultMode = this.kind === 'conversation' ? this.live().defaultPermissionMode : null;
     this.pick = pick;
     loadModels(this.live(), pick);
