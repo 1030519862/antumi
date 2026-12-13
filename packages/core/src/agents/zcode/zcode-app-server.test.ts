@@ -85,6 +85,39 @@ describe('ZCode over its app-server', () => {
     expect(live.activity()).toBe('idle')
   })
 
+  it('sends /compact and /compress as ZCode\'s compact command, not as text', () => {
+    const driver = opened()
+    for (const text of ['/compact', '/compress', '  /compact  ']) {
+      const { wire } = driver.send(text)
+      expect(wire).toMatchObject({ method: 'v4/command', params: { type: 'compact', payload: {} } })
+    }
+  })
+
+  it('holds the queue for a compaction and releases it when the marker arrives', () => {
+    const driver = opened()
+    driver.apply({ dir: 'queue', at: 1, text: '/compact', ref: 'compact-1' })
+    driver.apply({ dir: 'queue', at: 1, text: 'next', ref: 'next-1' })
+    const queued = driver.queuedToSend()!
+    const { wire, logged } = driver.send(queued.text)
+    driver.apply({ dir: 'out', at: 2, frame: logged, ref: queued.ref })
+    expect(driver.queuedToSend()).toBeNull()
+    const sent = Sent.parse(wire)
+    receive(driver, { id: sent.id, result: { status: 'accepted' } })
+    expect(driver.queuedToSend()).toBeNull()
+    receive(driver, topic('sess_1', { kind: 'deltas', deltas: [{ op: 'row.appended', row: { kind: 'timelineMarker', rowId: 1, marker: { type: 'compact' } } }] }))
+    expect(driver.queuedToSend()?.ref).toBe('next-1')
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'completed' })
+  })
+
+  it('reports a top-level error for compact as a failed turn', () => {
+    const driver = opened()
+    const { wire, logged } = driver.send('/compact')
+    driver.apply({ dir: 'out', at: 2, frame: logged, ref: 'compact-1' })
+    const sent = Sent.parse(wire)
+    receive(driver, { id: sent.id, error: { message: 'bad params' } })
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'failed', error: expect.stringContaining('bad params') })
+  })
+
   it('lists the whole catalog, on a session it makes as on one it resumes, from session/resume alone', () => {
     // The recordings hold two mock models; session/read would have named the one each session runs.
     const sent = (name: string) => records(name).flatMap((record) => { const frame = Sent.safeParse(record.dir === 'out' ? record.frame : null); return frame.success ? [frame.data] : [] })

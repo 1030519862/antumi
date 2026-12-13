@@ -67,6 +67,8 @@ type Turn = {
   settledTools: Set<string>
   sawRowDelta: boolean
   model: string | null
+  // A compaction this turn runs: no message row, ended by ZCode's compact marker or a refusal.
+  compact?: boolean
 }
 
 // A user message's row, as editUserQuery names it.
@@ -230,6 +232,11 @@ export class ZCodeAppServer implements ChatDriver {
     if (!this.ready() || !this.sessionId) throw new Rejection('chat-starting', 'ZCode 尚未就绪')
     if (this.turn) throw new Rejection('chat-busy', 'ZCode 正在处理上一条消息')
     if (this.changing()) throw new Rejection('chat-option-changing', '请等待 ZCode 确认配置变更')
+    // ZCode's compact command, not a message that only looks like its slash command.
+    if (!images.length && /^\/(?:compact|compress)\s*$/i.test(text.trim())) {
+      const frame = this.command('compact', {})
+      return { wire: frame, logged: frame }
+    }
     const note = this.turns === 0 ? startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase, todos: Boolean(this.options.mcp) && this.options.todos !== false }) : null
     const wired = note ? `${note}\n\n${text}` : text
     if (images.length) {
@@ -547,6 +554,7 @@ export class ZCodeAppServer implements ChatDriver {
     if (!command) return
     this.requests.set(id, { method: frame.method, command: command.type })
     if (command.type === 'stop') { this.stopping = true; return }
+    if (command.type === 'compact') { this.openCompact(ref ?? `zcode:${command.commandId}`, at); return }
     if (command.type === 'switchCollaborationMode' && [...this.pending.values()].some((pending) => pending.kind === 'plan')) {
       this.planMode = antumiMode({ mode: str(record(command.payload).mode) ?? undefined }, false)
     }
@@ -618,6 +626,39 @@ export class ZCodeAppServer implements ChatDriver {
     if (this.turn && this.pending.size === 0 && !this.antumi.pending && this.turn.activeTools.size === 0) {
       this.closeTurnRequest()
     }
+  }
+
+  private failCompact(reason: string, at: number): void {
+    if (this.turn?.compact) {
+      this.finish('failed', `ZCode 没有压缩上下文：${reason}`, at)
+      return
+    }
+    this.items.notice('warning', `ZCode 没有压缩上下文：${reason}`, at)
+  }
+
+  // A compaction has no message row; it still blocks the queue until ZCode's marker ends it.
+  private openCompact(ref: string, at: number): void {
+    this.queue.sent(ref)
+    this.turns++
+    this.stopping = false
+    const used = this.session.usage?.cumulative
+    this.turn = {
+      ref,
+      began: at,
+      rowId: null,
+      turnId: null,
+      resumed: false,
+      reply: '',
+      used: { input: used?.inputTokens ?? 0, output: used?.outputTokens ?? 0, cacheRead: used?.cacheReadTokens ?? 0, cacheWrite: used?.cacheWriteTokens ?? 0 },
+      requests: [],
+      currentRequest: null,
+      activeTools: new Set(),
+      settledTools: new Set(),
+      sawRowDelta: false,
+      model: this.currentModelId(),
+      compact: true
+    }
+    this.state.set({ turnUsage: null })
   }
 
   // Our answer to one of ZCode's requests: the card it answered shows how.
@@ -700,6 +741,7 @@ export class ZCodeAppServer implements ChatDriver {
       }
       if (id === ID.subscribe) { this.startError = `ZCode 没能打开会话：${message}`; return }
       if (request.method === 'session/send') { this.failSent(message, at); return }
+      if (request.command === 'compact') { this.failCompact(message, at); return }
       if (request.command === 'editUserQuery') { this.edits.set(id, message); this.editing.delete(id) }
       return
     }
@@ -751,6 +793,7 @@ export class ZCodeAppServer implements ChatDriver {
       return
     }
     if (request.command === 'sendText' && refused) this.failSent(reason, at)
+    if (request.command === 'compact' && refused) this.failCompact(reason, at)
     if (request.command === 'stop' && refused) this.stopping = false
   }
 
@@ -990,7 +1033,10 @@ export class ZCodeAppServer implements ChatDriver {
       return
     }
     const marker = z.looseObject({ kind: z.literal('timelineMarker'), marker: z.looseObject({ type: z.string() }).optional(), type: z.string().optional() }).safeParse(row).data
-    if (marker && (marker.marker?.type ?? marker.type) === 'compact') this.items.notice('info', CONTEXT_COMPACTED, at, { id: `compact:${row.rowId}` })
+    if (marker && (marker.marker?.type ?? marker.type) === 'compact') {
+      this.items.notice('info', CONTEXT_COMPACTED, at, { id: `compact:${row.rowId}` })
+      if (this.turn?.compact) this.finish('completed', null, at)
+    }
   }
 
   private header(row: z.infer<typeof TurnHeaderRow>, at: number): void {
