@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -58,7 +59,7 @@ describe('importing a skill folder', () => {
     expect(readFileSync(path.join(folder, 'SKILL.md'), 'utf8')).toBe(manifest)
   })
 
-  it('pins the previewed bytes across source changes and restarts, preserving selection and rollback', async () => {
+  it('preserves previewed bytes, selection and rollback through Git cleanup and restarts', async () => {
     mkdirSync(path.join(folder, 'scripts'))
     const script = path.join(folder, 'scripts', 'run')
     writeFileSync(script, 'v1')
@@ -73,14 +74,20 @@ describe('importing a skill folder', () => {
     const bundled = async () => readFileSync(path.join((await library.bundleForAgent('codex'))!.dir, 'skills', 'notes', 'scripts', 'run'), 'utf8')
     expect(await bundled()).toBe('v1')
     expect(await library.update(repo.id, preview.latest)).toMatchObject({ activation })
+    await library.checkUpdate(repo.id)
     renameSync(folder, path.join(root, 'moved'))
+    const prune = () => execFileSync('git', ['-C', path.join(home, 'repos', repo.id), '-c', 'gc.reflogExpire=now', 'gc', '--prune=now'])
+    prune()
     library = new SkillsLibrary(home, () => {})
     await library.load()
     await expect(library.checkUpdate(repo.id)).rejects.toMatchObject({ reason: 'skills-folder-unreadable' })
     expect(await bundled()).toBe('v2')
     expect(await library.bundleForAgent('claude')).toBeNull()
-    expect((await library.rollback(repo.id)).commit).toBe(repo.commit)
+    expect(await library.rollback(repo.id)).toMatchObject({ commit: repo.commit, activation })
     expect(await bundled()).toBe('v1')
+    prune()
+    expect(await library.rollback(repo.id)).toMatchObject({ commit: preview.latest, activation })
+    expect(await bundled()).toBe('v2')
   })
 
   it('requires a root manifest and keeps invalid or oversized folders out of the library', async () => {

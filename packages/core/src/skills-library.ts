@@ -14,6 +14,7 @@ import { skillUpdateChanges } from './skill-update'
 import { skillFolder, snapshotSkillFolder } from './skill-folder'
 
 const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo) })
+const rollbackRef = (commit: string) => `refs/antumi/rollback/${commit}`
 const README_LIMIT = 16 * 1024
 const MAX_METADATA_BYTES = 16 * 1024 * 1024
 // A UTF-16 manifest can use twice the bytes it occupies in the bundle.
@@ -327,12 +328,19 @@ export class SkillsLibrary {
     const moved: SkillRepo = { ...repo, commit, previousCommit: repo.commit, previousActivation: repo.activation ?? null, activation, updatedAt: Date.now(), plugin: await readPluginManifest(source), skills }
     const repos = this.repos.map((each) => each.id === id ? moved : each)
     this.requireNoConflicts(repos, id)
+    // Keep both versions recoverable until the lock has recorded the new rollback target.
+    await writeGit(dir, ['update-ref', rollbackRef(repo.commit), repo.commit])
     try {
       await this.pin(dir, commit)
       await this.save(repos)
     } catch (error) {
       await this.pin(dir, repo.commit)
       throw error
+    }
+    if (repo.previousCommit && repo.previousCommit !== repo.commit) {
+      await writeGit(dir, ['update-ref', '-d', rollbackRef(repo.previousCommit)]).catch((error: unknown) => {
+        console.error('[antumi-core] cannot remove old skill rollback ref:', id, error)
+      })
     }
     return moved
   }
