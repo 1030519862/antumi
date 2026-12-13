@@ -24,6 +24,8 @@ const openclawDialect: AcpDialect = {
 
 export const openclaw: AgentAdapter = {
   kind: 'openclaw',
+  // The Gateway picks the model. Probing via ACP would create an empty session.
+  catalog: async () => null,
   // The bridge rejects per-session MCP servers. 'ask' is the local name for leaving its policy alone.
   createDriver: (stageId, { mcp, userMcp, preferred, ...options }) => new AcpDriver(openclawDialect, stageId, {
     ...options, preferred: preferred?.permissionMode === 'ask' ? { ...preferred, permissionMode: undefined } : preferred

@@ -39,7 +39,7 @@ import { condensedReport, condensePrompt } from './source-report-prompt'
 import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
-import { holdToChannelTools, ownsChannelTools } from './rpc-server'
+import { holdToChannelTools, ownsChannelTools, readsAgent } from './rpc-server'
 import { fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
 import type { TaskService } from './task-service'
@@ -1081,8 +1081,8 @@ export function createRpcHandlers(
     'tasks.branches': ({ id }) => service.branches(id),
     'tasks.changes': ({ id }) => service.changes(id),
     'tasks.diff': ({ id, repo, file }) => service.diff(id, repo, file),
-    'conversations.list': ({ includeTasks, includeSquads, includeDelegates, includeWaitingMembers }) =>
-      conversations.list(includeTasks, includeSquads, includeDelegates, includeWaitingMembers),
+    'conversations.list': ({ includeTasks, includeSquads, includeDelegates, includeWaitingMembers }, connection) =>
+      conversations.list(includeTasks, includeSquads, includeDelegates, includeWaitingMembers).filter((chat) => readsAgent(connection, chat.agent)),
     'conversations.get': ({ id }) => conversations.get(id),
     'conversations.startReport': ({ id }) => conversations.startReport(id),
     'conversations.configuration': ({ id }) => conversations.configuration(id),
@@ -1508,8 +1508,10 @@ export function createRpcHandlers(
       const recent = projects.recent()
       const roots = await Promise.all(projectPaths.map((folder) => phoneProject(folder, recent)))
       if (kind === 'command') return { commands: await conversations.chatCommands(agent, roots, { modelProvider }) ?? [] }
+      const files = await searchFiles(roots, query)
+      if (agentDescriptor(agent).capabilities.antumiMcp === false) return { files, agents: [], squads: [] }
       return {
-        files: await searchFiles(roots, query), agents: profiles?.draftTargets() ?? [],
+        files, agents: profiles?.draftTargets() ?? [],
         squads: squadCalls?.draftTargets({ permissionMode, allowBypass: true }).filter((target) => target.reason === null) ?? []
       }
     },

@@ -71,7 +71,7 @@ import { TodoStore } from './todo-store'
 import { DiscussionService } from './discussion-service'
 import { DiscussionPresetService } from './discussion-preset-service'
 import { DiscussionPresetStore } from './discussion-preset-store'
-import { startRpcServer, type RpcServer } from './rpc-server'
+import { readsAgent, startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
@@ -266,7 +266,9 @@ const conversations = new ConversationService(
       const { conversation } = event
       const task = conversation.taskId ? store.get(conversation.taskId) : null
       const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
-      server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      for (const connection of server?.connections ?? []) {
+        if (readsAgent(connection, conversation.agent)) connection.notify('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      }
       mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)

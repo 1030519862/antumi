@@ -208,6 +208,43 @@ describe('ConversationService', () => {
     } finally { terminals.close() }
   })
 
+  it('keeps existing conversations readable when only newer clients understand OpenClaw', async () => {
+    const codex = store.create('codex', root, [root])
+    const claw = store.create('openclaw', root, [root])
+    await withLimits(async (limits) => {
+      const rpc = chatRpc(limits)
+      const old = { ...connection }
+      const current = { ...connection }
+      await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION }, old)
+      await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION, reads: ['agent-openclaw'] }, current)
+      expect((await rpc['conversations.list']({}, old)).map((c) => c.id)).toEqual([codex.id])
+      expect((await rpc['conversations.list']({}, current)).map((c) => c.id).sort()).toEqual([codex.id, claw.id].sort())
+    })
+  })
+
+  it('never opens a Gateway session to discover OpenClaw models, even on refresh', async () => {
+    const probe = vi.spyOn(chatCatalog, 'probeChatCatalog').mockResolvedValue(null)
+    expect(await service.chatCatalog('openclaw')).toBeNull()
+    expect(await service.chatCatalog('openclaw', undefined, true)).toBeNull()
+    expect(probe).not.toHaveBeenCalled()
+  })
+
+  it('keeps file mentions but omits delegations from an OpenClaw phone draft', async () => {
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    try {
+      profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
+      projects.remember([root])
+      writeFileSync(path.join(root, 'picker.ts'), '')
+      await withLimits(async (limits) => {
+        const lookup = chatRpc(limits, profiles)['mobile.draftCompletions']
+        const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access: 'operate' } }
+        const list = (agent: 'codex' | 'openclaw') => lookup({ agent, kind: 'mention', projectPaths: [root], permissionMode: 'ask', query: 'picker' }, phone)
+        expect((await list('codex')).agents?.map((a) => a.name)).toContain('Reviewer')
+        expect(await list('openclaw')).toMatchObject({ files: [{ relative: 'picker.ts' }], agents: [], squads: [] })
+      })
+    } finally { await profiles.close() }
+  })
+
   it('checks every draft project before a phone may discover commands or search files', async () => {
     const read = vi.spyOn(service, 'chatCommands').mockResolvedValue([])
     mkdirSync(path.join(root, 'shared'))

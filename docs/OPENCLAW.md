@@ -8,6 +8,8 @@ Antumi 通过官方 `openclaw acp` 连接已经运行的 OpenClaw Gateway。可�
 2. 用 `openclaw gateway status` 确认本机 Gateway 可用。Antumi 不启动 Gateway，不改写 OpenClaw 配置，也不传入地址或凭据。CLI 沿用现有连接设置，使用前请核对目标，尤其是在配置过远程 Gateway 的电脑上。
 3. 在「设置 → 外部智能体」中重新检测。版本检测只能确认 CLI 已安装，连接与认证在启动会话时由 OpenClaw 检查。新建会话时选 OpenClaw，权限选择「Gateway 默认」。
 
+旧版客户端刷新时仍能看到原有会话。查看 OpenClaw 会话需要使用支持它的客户端。编辑智能体时选择 OpenClaw 不会为探测模型而新建会话。
+
 ## 权限与会话
 
 - **命令审批**由 Gateway 的工具策略决定。当前回合收到命令审批请求时，Antumi 展示 Gateway 提供的选项。它直接允许的操作不会在 Antumi 再问一次。OpenClaw 的 ACP 模式代表思考强度，Antumi 不用它切换权限，也不设置提权选项。

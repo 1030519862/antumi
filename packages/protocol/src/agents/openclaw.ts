@@ -4,6 +4,7 @@ const install = 'npm install -g openclaw@latest'
 
 export const openclaw: AgentDescriptor = {
   label: 'OpenClaw',
+  clientRead: 'agent-openclaw',
   cli: 'openclaw',
   setup: 'account',
   modes: {

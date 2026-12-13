@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net'
 import { WebSocketServer, WebSocket } from 'ws'
 import { ZodError } from 'zod'
 import {
+  agentDescriptor,
+  type AgentKind,
   LEGACY_USAGE_WINDOW_KINDS,
   MOBILE_NOTIFICATIONS,
   RPC_ERROR,
@@ -46,6 +48,11 @@ export type Connection = {
   close?(): void
   // What the client said it reads beyond the protocol version (system.hello `reads`).
   reads?: ReadonlySet<string>
+}
+
+export function readsAgent(connection: Connection, agent: AgentKind): boolean {
+  const required = agentDescriptor(agent).clientRead
+  return !required || connection.reads?.has(required) === true
 }
 
 // Holds a connection, for good, to the tools of one conversation opened for a chat platform's
