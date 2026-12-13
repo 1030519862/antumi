@@ -2941,6 +2941,124 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     await session.disconnect()
   })
 
+  it('does not overwrite persisted drafts when backgrounding before restore finishes, and merges edits/clears on restore', async () => {
+    const now = Date.now()
+    const savedByComputer = new Map<string, StoredDrafts>([
+      [computer.key, {
+        'c-edit': { text: 'disk edit target', images: [], updatedAt: now },
+        'c-clear': { text: 'disk clear target', images: [], updatedAt: now },
+        'c-keep': { text: 'disk untouched', images: [], updatedAt: now }
+      }]
+    ])
+    const readingDrafts = deferred<StoredDrafts>()
+    const readingCache = deferred<Awaited<ReturnType<typeof readCache>>>()
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(readCache).mockReturnValueOnce(readingCache.promise)
+    vi.mocked(readDrafts).mockReturnValueOnce(readingDrafts.promise)
+    vi.mocked(writeDrafts).mockImplementation(async (key, drafts) => {
+      if (Object.keys(drafts).length === 0) savedByComputer.delete(key)
+      else savedByComputer.set(key, { ...drafts })
+    })
+    transport.mockResolvedValueOnce(link().connection)
+
+    const booting = session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().current).toBe(computer.key))
+
+    // Backgrounding during cold start before readDrafts finishes must not wipe disk drafts.
+    foreground('background')
+    await Promise.resolve()
+    expect(writeDrafts).not.toHaveBeenCalled()
+    expect(savedByComputer.get(computer.key)).toHaveProperty('c-keep')
+
+    // Editing one draft and clearing another before restore finishes must also wait for restore.
+    foreground('active')
+    session.setDraftText('c-edit', 'user edited early')
+    session.setDraft('c-clear', () => session.EMPTY_DRAFT)
+    foreground('background')
+    await Promise.resolve()
+    expect(writeDrafts).not.toHaveBeenCalled()
+
+    // Once disk drafts arrive, untouched drafts merge in and the complete snapshot flushes.
+    readingDrafts.resolve(savedByComputer.get(computer.key)!)
+    await vi.waitFor(() => expect(writeDrafts).toHaveBeenCalledTimes(1))
+    expect(session.useSession.getState().drafts).toEqual({
+      'c-edit': { text: 'user edited early', images: [] },
+      'c-keep': { text: 'disk untouched', images: [] }
+    })
+    expect(Object.keys(savedByComputer.get(computer.key) ?? {}).sort()).toEqual(['c-edit', 'c-keep'])
+    expect(savedByComputer.get(computer.key)?.['c-edit']?.text).toBe('user edited early')
+    expect(savedByComputer.get(computer.key)?.['c-keep']?.text).toBe('disk untouched')
+
+    readingCache.resolve({ conversations: [], chats: {} })
+    await booting
+    await session.disconnect()
+  })
+
+  it('queues draft deletion behind suspended writes on unpair and revocation so the file cannot be recreated', async () => {
+    const files = new Map<string, StoredDrafts>()
+    const firstWriteGate = deferred<void>()
+    let suspendedOnce = false
+    vi.mocked(writeDrafts).mockImplementation(async (key, drafts) => {
+      if (!suspendedOnce) {
+        suspendedOnce = true
+        await firstWriteGate.promise
+      }
+      if (Object.keys(drafts).length === 0) files.delete(key)
+      else files.set(key, { ...drafts })
+    })
+    vi.mocked(dropDrafts).mockImplementation((key) => {
+      files.delete(key)
+    })
+
+    // 1. Unpair while a draft write is in flight.
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer, other])
+    const firstLink = link()
+    const secondLink = link()
+    transport.mockResolvedValueOnce(firstLink.connection).mockResolvedValueOnce(secondLink.connection)
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+
+    session.setDraft('c-1', () => ({ text: 'in flight', images: [{ id: 'img', width: 10, height: 10 }] }))
+    await vi.waitFor(() => expect(writeDrafts).toHaveBeenCalledTimes(1))
+
+    const unpairing = session.forget(computer.key)
+    // Releasing the suspended write must still end with no persisted drafts file.
+    firstWriteGate.resolve()
+    await unpairing
+    expect(files.has(computer.key)).toBe(false)
+    expect(dropDrafts).toHaveBeenCalledWith(computer.key)
+
+    // 2. Revocation while one write is suspended and a second write is queued behind it.
+    const revokeWriteGate = deferred<void>()
+    let revokeSuspended = false
+    vi.mocked(writeDrafts).mockImplementation(async (key, drafts) => {
+      if (!revokeSuspended) {
+        revokeSuspended = true
+        await revokeWriteGate.promise
+      }
+      if (Object.keys(drafts).length === 0) files.delete(key)
+      else files.set(key, { ...drafts })
+    })
+    vi.mocked(writeDrafts).mockClear()
+    vi.mocked(dropDrafts).mockClear()
+
+    await session.connect(other.key)
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+
+    session.setDraft('c-2', () => ({ text: 'write one', images: [{ id: 'img-1', width: 10, height: 10 }] }))
+    await vi.waitFor(() => expect(writeDrafts).toHaveBeenCalledTimes(1))
+    session.setDraft('c-2', () => ({ text: 'write two queued', images: [{ id: 'img-2', width: 10, height: 10 }] }))
+
+    secondLink.ended.resolve('revoked')
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('revoked'))
+    revokeWriteGate.resolve()
+    await vi.waitFor(() => expect(dropDrafts).toHaveBeenCalledWith(other.key))
+    expect(writeDrafts).toHaveBeenCalledTimes(1)
+    expect(files.has(other.key)).toBe(false)
+
+    await session.disconnect()
+  })
+
   it('opens ntfy and local notification taps through the App entry point', async () => {
     const { reset, useNavigation } = await import('./navigation')
     const localId = '21d98f36-e912-44ca-b990-bbac0f48895b'
