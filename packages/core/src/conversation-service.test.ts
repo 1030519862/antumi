@@ -3209,7 +3209,7 @@ describe('ConversationService', () => {
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')
   })
 
-  it('answers a question Codex asks in passing with a message, into the turn while it runs and after it otherwise', async () => {
+  it('answers one Codex question at a time while running and idle, preserving the others on replay', async () => {
     const created = await codexOpens(service.create('codex', []))
     const sessionId = created.sessionId!
     daemon.reply = () => {}
@@ -3223,15 +3223,23 @@ describe('ConversationService', () => {
     daemon.emit(sessionId, asked('call_1'))
     expect(service.get(created.id).chat).toMatchObject({ turn: 'running', request: { requestId: 'async:call_1', kind: 'question', title: '可以提交吗？', open: 1, async: true } })
 
+    daemon.emit(sessionId, asked('call_2'))
     await service.respond(created.id, 'async:call_1', { decision: 'allow', answers: { q1: ['可以'] } })
     expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以' }], expectedTurnId: 'turn-1' } })
-    expect(service.get(created.id).chat?.request).toBeUndefined()
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_2', open: 1 })
 
-    daemon.emit(sessionId, asked('call_2'))
+    daemon.emit(sessionId, asked('call_3'))
     daemon.emit(sessionId, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
     expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_2', async: true } })
-    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['先不要'] } })
+    await service.respond(created.id, 'async:call_3', { decision: 'allow', answers: { q1: ['先不要'] } })
     expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '先不要' }] } })
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_2', open: 1 })
+
+    service = serve()
+    await service.reconcile((await daemon.request('list', {})).sessions)
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_2', open: 1 })
+    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(service.get(created.id).chat?.request).toBeUndefined()
   })
 
   it.each(['idle timeout', 'process exit'])('keeps Codex questions in passing in sync with the %s', async (scenario) => {
