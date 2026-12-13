@@ -2174,6 +2174,10 @@ export class ConversationService {
     // A renewal alone hands over with the next message; one with a turn of its own to start says why there.
     const renewalWaits = renewed && needsHandoff && !handoff && !launch.opening && !launch.brief
     if (renewed && needsHandoff && !renewalWaits) note = note ? `${RENEWED_HOME_NOTE}\n\n${note}` : RENEWED_HOME_NOTE
+    // A leader without native resume (e.g. Gemini) wakes for a result or a user message.
+    // Sending the handoff as a separate turn would leave it busy when that message arrives.
+    const leaderWaits = needsHandoff && !handoff && !launch.opening && !launch.deferOpening && current.readOnlyByInstruction && this.squadLeader?.(current)
+    const stageId = randomUUID()
     let handoffPath: string | null = null
     this.openedInHandoff.delete(id)
     if (needsHandoff && launch.opening) {
@@ -2183,16 +2187,12 @@ export class ConversationService {
     if (needsHandoff) {
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
-      handoffPath = path.join(directory, `${randomUUID()}.md`)
+      handoffPath = path.join(directory, `${leaderWaits ? stageId : randomUUID()}.md`)
       const workspaceNote = movedWorkspace ? `用户已为这条会话添加项目。请在当前项目目录继续工作。旧文件仍在原工作目录：${previous.workspacePath}` : ''
       await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent), { mode: 0o600 })
     }
     if (launch.brief) handoffPath = launch.brief
     if (renewalWaits && handoffPath) this.renewalHandoffs.set(id, renewedHomeMessage.bind(null, handoffPath))
-    // A leader without native resume (e.g. Gemini) wakes for a result or a user message.
-    // Sending the handoff as a separate turn would leave it busy when that message arrives.
-    const leaderWaits = needsHandoff && !handoff && !launch.opening && !launch.deferOpening && current.readOnlyByInstruction && this.squadLeader?.(current)
-    const stageId = randomUUID()
     const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null, backend, null, isolatedHistory)
     if (saved) await this.importHooks?.before(id, agent, saved)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
@@ -2892,7 +2892,7 @@ export class ConversationService {
   // The leader's next start must not depend on the spent model acknowledging a live switch.
   async followSquadLeaderModel(id: string, agent: AgentKind, choice: ModelChoice): Promise<void> {
     const leader = this.get(id)
-    if (leader.starting || (leader.sessionId && (!this.agentIdle(id) || this.awaitingMessage(id)))) {
+    if (leader.starting || leader.chat?.request || (leader.sessionId && (!this.agentIdle(id) || this.awaitingMessage(id)))) {
       throw new Rejection('chat-busy', '请等队长当前工作结束或先停止团队')
     }
     if (leader.sessionId) await this.stop(id)
@@ -4443,6 +4443,16 @@ export class ConversationService {
           const launched = { sessionsRoot: this.sessionsRoot, conversationId: conversation.id, stageId: stage.id }
           if (info.exited) await removeLaunch(launched).catch((error: unknown) => console.error(`[antumi-core] removing launch files of stage ${stage.id} failed`, error))
           else this.launches.set(info.sessionId, { ...launched, at: stage.startedAt })
+          // Only a deferred leader handoff is named after its stage. The first message consumes it.
+          if (!info.exited && conversation.readOnlyByInstruction && this.squadLeader?.(conversation)
+            && this.store.maxSequence(conversation.id) === stage.receivedSequence) {
+            const file = path.join(this.sessionsRoot, conversation.id, 'handoffs', `${stage.id}.md`)
+            const saved = await stat(file).catch((error: NodeJS.ErrnoException) => {
+              if (error.code !== 'ENOENT') throw error
+              return null
+            })
+            if (saved) this.renewalHandoffs.set(conversation.id, handoffMessage.bind(null, file))
+          }
           await this.chats.open(this.chatStage(conversation, stage), info.sessionId, this.store.chatOffset(stage.id), false)
           // A question left open across a restart has no browser navigation waiting on it now.
           if (!info.exited) this.chats.cancelAsks(conversation.id)

@@ -699,7 +699,7 @@ describe('squad execution', () => {
     expect((await squads.create(link)).members[1]?.profileId).toBe(profile.id)
   })
 
-  it('switches a spent Gemini leader without asking it, carrying the task into the very next message', async () => {
+  it.each([false, true])('carries a spent Gemini leader handoff into the next message (core restart: %s)', async (restart) => {
     const prepare = vi.spyOn(gemini.launch!, 'prepare').mockResolvedValue({ command: '/fake/gemini' })
     const ready = vi.spyOn(gemini.launch!, 'ready').mockResolvedValue(undefined)
     async function open(session: string) {
@@ -731,17 +731,57 @@ describe('squad execution', () => {
       await resume
       expect(chats.get(leader.id)).toMatchObject({ workspacePath: leader.workspacePath, workspaceReadOnly: true, readOnlyByInstruction: true, chatOptions: { model: 'flash', permissionMode: 'ask' } })
       expect(frameSent('pipe-2', 'session/prompt')).toBeUndefined()
+      if (restart) {
+        await squads.close()
+        openServices()
+        await chats.reconcile((await daemon.request('list', {})).sessions)
+        await squads.reconcile()
+      }
       await chats.send(leader.id, 'Continue with the existing team')
       const sent = JSON.stringify(frameSent('pipe-2', 'session/prompt'))
       expect(sent).toContain('Continue with the existing team')
+      expect(sent).toContain('移交文件')
       const handoff = readFileSync(/移交文件 (\S+?)，/.exec(sent)![1]!, 'utf8')
       expect(handoff).toContain('Acceptance criteria')
       expect(handoff).toContain('只负责协调')
+      if (restart) {
+        daemon.emit('pipe-2', { id: 'gemini-prompt-1', result: { stopReason: 'end_turn' } })
+        await waitFor(() => chats.get(leader.id).chat?.turn === 'idle')
+        await squads.close()
+        openServices()
+        await chats.reconcile((await daemon.request('list', {})).sessions)
+        await squads.reconcile()
+        await chats.send(leader.id, 'Continue again')
+        const next = JSON.stringify(daemon.written('pipe-2').at(-1))
+        expect(next).toContain('Continue again')
+        expect(next).not.toContain('移交文件')
+      }
       expect((await dispatch(id(2))).state).toBe('queued')
     } finally {
       prepare.mockRestore()
       ready.mockRestore()
     }
+  })
+
+  it('keeps an idle Codex leader available to answer a pending async question', async () => {
+    await squads.update(squad.id, withAgent(squad.leaderId, 'codex'))
+    const starting = start()
+    await openCodex('pipe-1')
+    const run = await starting
+    const session = chats.get(leaderId()).sessionId!
+    const turn = codexTurn(session, 'turn-1')
+    daemon.emit(session, { method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: {
+      type: 'agentMessage', id: 'confirm', text: 'Continue?', delivery: 'async', questions: [{ title: 'Continue?' }]
+    } } })
+    turn.finish('completed')
+    expect(chats.get(leaderId()).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:confirm' } })
+    vi.spyOn(chats, 'chatCatalog').mockResolvedValue({ models: [
+      { id: 'gpt-5', label: 'GPT-5', description: null, isDefault: false, efforts: [], serviceTiers: [] }
+    ] })
+    await expect(squads.setMemberModel(run.id, squad.leaderId, { model: 'gpt-5', effort: null })).rejects.toMatchObject({ reason: 'chat-busy' })
+    expect(current().squad).toEqual(run.squad)
+    await chats.respond(leaderId(), 'async:confirm', { decision: 'allow', answers: { q1: ['Yes'] } })
+    expect(daemon.written(session).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ text: 'Continue?\n→ Yes' }] } })
   })
 
   it('uses the run choices for a retried developer and the leader woken by its result across a restart', async () => {
