@@ -473,13 +473,12 @@ function plainQuestions(questions: ReadonlyArray<{ title: string; options?: stri
   return questions.map((question) => [question.title, ...(question.options ?? []).map((option) => `- ${option}`)].join('\n')).join('\n\n').trim()
 }
 
-// The answer as the message Codex takes it in: the choice alone for one question, each under its
-// question for several. A reply typed once for all of them goes once.
+// Include the question so Codex can identify the card even when options repeat across cards.
 function replyText(questions: readonly ChatQuestion[], answers: Readonly<Record<string, string[]>>): string {
-  const each = questions.map((question) => ({ question: question.question, answer: (answers[question.id] ?? []).join('；') }))
-  const single = new Set(each.map((one) => one.answer))
-  if (each.length === 1 || single.size === 1) return each[0]?.answer ?? ''
-  return each.filter((one) => one.answer).map((one) => `${one.question}\n→ ${one.answer}`).join('\n\n')
+  return questions.map((question) => {
+    const answer = (answers[question.id] ?? []).join('；')
+    return answer ? `${question.question}\n→ ${answer}` : ''
+  }).filter(Boolean).join('\n\n')
 }
 
 // Codex's refusal to open a thread another process is writing.
