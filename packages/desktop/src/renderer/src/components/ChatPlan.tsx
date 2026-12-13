@@ -175,11 +175,13 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
   const modesSupported = usePlanModesSupported() && (runModes.length > 0 || nativeRunMode !== null)
   const choices: PlanChoice[] = squadStart ? (savePlan ? ['squad', 'save', 'revise', 'stop'] : ['squad', 'revise', 'stop']) : savePlan ? ['save', 'revise', 'stop'] : modesSupported ? ['run', 'revise', 'stop'] : ['allow', 'allowForSession', 'revise', 'stop']
   // Only an untouched card follows a new default. Never substitute another action on Enter.
-  const [selected, setChoice] = useState<PlanChoice | null>()
-  const choice = selected === undefined ? choices[0] : selected
-  if (choice && !choices.includes(choice)) setChoice(null)
+  const [selected, setSelected] = useState<{ action: PlanChoice; squadId?: string } | null>()
+  const setChoice = (action: PlanChoice) => setSelected({ action, squadId: action === 'squad' ? squadStart?.id : undefined })
+  const choice = selected === undefined ? choices[0] : selected?.action
+  const squadChanged = selected?.action === 'squad' && selected.squadId !== squadStart?.id
+  if (squadChanged || (choice && !choices.includes(choice))) setSelected(null)
   const keepChoice = () => {
-    if (selected === undefined) setChoice(choice)
+    if (selected === undefined && choice) setChoice(choice)
   }
   const saveLabel = squadStart || planSaveReason === 'teamUnavailable' ? t('ChatPlan.savePlanFirstAssignToSquadLater')
     : planSaveReason === 'dependencies' ? t('ChatPlan.savePlanFirstExecuteAfterDependenciesFinish') : t('ChatPlan.savePlan')

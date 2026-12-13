@@ -1,3 +1,4 @@
+import { PetPermissionBubble } from '../src/renderer/src/components/PetPermissionBubble'
 import { createRoot } from 'react-dom/client'
 import { composeMessage, createRpcClient, Squad, Task, type ChatItem, type ChatReference, type ChatQueued, type Conversation } from '@antumi/protocol'
 import { ConversationChat } from '../src/renderer/src/components/ConversationChat'
@@ -196,7 +197,14 @@ if (teamPlan) {
       { id: stageId, name: 'Dev', agent: 'codex', capability: 'develop' }
     ]
   })
-  Object.assign(window, { showTeam: (available: boolean) => useCore.setState({ squads: available ? { [taskId]: squad } : {} }) })
+  const other = { ...squad, id: 'a0000000-0000-4000-8000-000000000027', name: 'Team B' }
+  Object.assign(window, {
+    showTeam: (available: boolean) => useCore.setState({ squads: available ? { [taskId]: squad } : {} }),
+    switchTeam: () => {
+      useCore.setState({ squads: { [taskId]: squad, [other.id]: other }, tasks: { [taskId]: { ...task, squadId: other.id } } })
+      return other.id
+    }
+  })
 }
 Object.assign(window, {
   trace, browserOpen: () => useCore.getState().browserPanelOpen, finishResume: () => finishResume?.(), finishWithdrawal: () => finishWithdrawal?.(), coreError: () => useCore.getState().error,
@@ -213,4 +221,13 @@ function CurrentChat() {
   const current = useCore((state) => state.conversations[id])
   return <ConversationChat conversation={current} />
 }
-createRoot(document.getElementById('root')!).render(taskChat ? <TaskChat taskId={taskId} /> : <CurrentChat />)
+const root = createRoot(document.getElementById('root')!)
+if (query.has('pet')) {
+  const dependency = { ...task, id: stageId, conversationId: null, squadId: null }
+  useCore.setState({ tasks: { [taskId]: { ...task, dependsOn: [dependency.id] }, [dependency.id]: dependency } })
+  root.render(<PetPermissionBubble
+    queue={[{ conversationId: id, title: task.title, target: { kind: 'task', id: taskId },
+      request: { requestId: 'plan', kind: 'approval', tool: 'ExitPlanMode', title: 'Plan', decisions: ['allow', 'deny'], open: 1 } }]}
+    pickedId={id} onPick={() => {}} onOpenTarget={() => {}} onDismiss={() => {}}
+  />)
+} else root.render(taskChat ? <TaskChat taskId={taskId} /> : <CurrentChat />)
