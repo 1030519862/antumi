@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { Task } from '@antumi/protocol'
+import { Squad, Task } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { usePreferences } from '../preferences'
 import { TaskBoard } from './TaskBoard'
@@ -30,12 +30,12 @@ const review = Task.parse({ ...pending, id: 'review', title: 'Review', status: '
 
 beforeEach(() => {
   usePreferences.setState(usePreferences.getInitialState(), true)
-  useCore.setState({ tasks: { pending, review } })
+  useCore.setState({ tasks: { pending, review }, squads: {} })
 })
 
 it('starts on the board and keeps dependency lines there', () => {
   const html = render()
-  expect(html).toContain('aria-checked="true">看板')
+  expect(html).toContain('aria-checked="true" tabindex="0">看板')
   expect(html).toContain('class="task-dependencies"')
   expect(html.match(/class="task-board-column"/g)).toHaveLength(4)
 })
@@ -58,11 +58,28 @@ it.each([
 ] as const)('renders the same actionable tasks once in %s', (taskBoardView, label, content) => {
   usePreferences.setState({ taskBoardView })
   const html = render()
-  expect(html).toContain(`aria-checked="true">${label}`)
+  expect(html).toContain(`aria-checked="true" tabindex="0">${label}`)
   expect(html).toContain(content)
   expect(html).not.toContain('class="task-dependencies"')
   expect(html.match(/class="task-quick-add-row"/g)).toHaveLength(1)
   expect(html.match(/data-task-id="[^"]+"/g)).toEqual(['data-task-id="review"', 'data-task-id="pending"'])
   expect(html).toContain('等待依赖')
   expect(html).toContain('>接受</button>')
+})
+
+it('shows the assigned team in all four views', () => {
+  const squadId = '123e4567-e89b-42d3-a456-426614174000'
+  const leaderId = '123e4567-e89b-42d3-a456-426614174001'
+  const squad = Squad.parse({
+    id: squadId, name: 'Release Engineering', leaderId, archivedAt: null, createdAt: 1, updatedAt: 1,
+    members: [
+      { id: leaderId, name: 'Lead', agent: 'codex' },
+      { id: '123e4567-e89b-42d3-a456-426614174002', name: 'Developer', agent: 'codex', capability: 'develop' }
+    ]
+  })
+  useCore.setState({ tasks: { pending: { ...pending, squadId } }, squads: { [squadId]: squad } })
+  for (const taskBoardView of ['board', 'list', 'table', 'swimlanes'] as const) {
+    usePreferences.setState({ taskBoardView })
+    expect(render()).toContain('class="task-card-agent" title="Release Engineering"')
+  }
 })

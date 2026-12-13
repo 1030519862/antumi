@@ -277,10 +277,12 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
   const pullRequests = livePullRequests(usePullRequests(task.id))
   const dependencies = task.dependsOn.map((id) => tasks[id]).filter((dependency) => dependency !== undefined)
   const profile = useTaskProfile(task)
+  const squadName = useCore((s) => task.squadId ? s.squads[task.squadId]?.name : undefined)
   const action = cardAction(task, dependencies, turn, pullRequests, profile)
   // A chat task that has not started its work: planning, or holding the plan it saved.
   const planning = task.status === 'pending' && task.conversationId !== null
-  const agent = profile?.name ?? (task.agent ? agentLabel(task.agent) : 'Agent')
+  const assignee = task.squadId ? squadName ?? t('NewTaskDialog.developmentSquad')
+    : profile?.name ?? (task.agent ? agentLabel(task.agent) : t('TaskExecutorPicker.chooseLater'))
   const projects = projectNames(task.repos.map((repo) => repo.path))
   const attributes = {
     className: 'task-card',
@@ -319,7 +321,7 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
       {activity && <TaskActivity activity={activity} />}
     </>
   )
-  const agentIcon = <span className="task-card-agent" title={agent}>{profile ? <AgentAvatar id={profile.id} /> : <AgentIcon agent={task.agent} />}</span>
+  const assigneeIcon = <span className="task-card-agent" title={assignee}>{task.squadId ? <SquadIcon /> : profile ? <AgentAvatar id={profile.id} /> : <AgentIcon agent={task.agent} />}</span>
   const time = <span className="task-card-time">{timeAgo(task.updatedAt, now)}</span>
   const button = action && (
     <span className="task-card-action">
@@ -343,9 +345,9 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
         <td><span className="status-pill" data-status={task.status}><StatusIcon status={task.status} decorative />{STATUS_LABEL[task.status]}</span></td>
         <td title={projects}>{projects}</td>
         <td>
-          {task.squadId ? <TaskTeam id={task.squadId} /> : task.agent
-            ? <span className="task-card-meta" title={agent}>{agentIcon}<span className="task-card-assignee">{agent}</span></span>
-            : t('TaskExecutorPicker.chooseLater')}
+          {task.squadId || profile || task.agent
+            ? <span className="task-card-meta" title={assignee}>{assigneeIcon}<span className="task-card-assignee">{assignee}</span></span>
+            : assignee}
         </td>
         <td>{time}</td>
         <td>{button}</td>
@@ -367,18 +369,13 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
         </>
       ) : summary}
       <span className="task-card-meta">
-        {agentIcon}
+        {assigneeIcon}
         <span className="task-card-project" title={projects}>{projects}</span>
         {time}
       </span>
       {button}
     </article>
   )
-}
-
-function TaskTeam({ id }: { id: string }) {
-  const team = useCore((s) => s.squads[id]?.name) ?? t('NewTaskDialog.developmentSquad')
-  return <span className="task-card-meta" title={team}><span className="task-card-agent"><SquadIcon /></span><span className="task-card-assignee">{team}</span></span>
 }
 
 // The board's filters and sort are the app's pickers, as wide as what they say and opening below.
