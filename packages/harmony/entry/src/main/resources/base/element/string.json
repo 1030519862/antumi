@@ -834,11 +834,11 @@
     },
     {
       "name": "mode_codebuddy_dontask",
-      "value": "dontAsk"
+      "value": "不询问"
     },
     {
       "name": "mode_codebuddy_fullaccess",
-      "value": "fullAccess"
+      "value": "完全访问"
     },
     {
       "name": "mode_codebuddy_bypass",
@@ -874,11 +874,11 @@
     },
     {
       "name": "mode_workbuddy_dontask",
-      "value": "dontAsk"
+      "value": "不询问"
     },
     {
       "name": "mode_workbuddy_fullaccess",
-      "value": "fullAccess"
+      "value": "完全访问"
     },
     {
       "name": "mode_workbuddy_bypass",
