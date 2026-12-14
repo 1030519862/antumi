@@ -39,7 +39,7 @@ import { condensedReport, condensePrompt } from './source-report-prompt'
 import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
-import { holdToChannelTools, ownsChannelTools, readsAgent } from './rpc-server'
+import { holdToChannelTools, ownsChannelTools, readsAgent, readsTask } from './rpc-server'
 import { fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
 import type { TaskService } from './task-service'
@@ -705,7 +705,7 @@ export function createRpcHandlers(
     'plugins.uninstall': async ({ id }) => { await pluginService().uninstall(id); return OK },
     'plugins.pageFiles': ({ id, page }) => pluginService().pageFiles(id, page),
     'plugins.pageCall': ({ id, page, method, params }, connection) => pluginService().pageCall(id, page, method, params, (tabId) => connection.notify('browser.showTab', { tabId })),
-    'agentProfiles.list': () => profileService().list(),
+    'agentProfiles.list': (_params, connection) => profileService().list().filter((profile) => readsAgent(connection, profile.agent)),
     'agentProfiles.save': ({ id, groupId, ...fields }) => profileService().save(fields, id, groupId),
     'agentProfiles.setGroup': ({ ids, groupId }) => profileService().setGroup(ids, groupId),
     'agentGroups.list': () => profileService().groups(),
@@ -1047,8 +1047,12 @@ export function createRpcHandlers(
     'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
     'system.environment': ({ refresh }) => environment.check(refresh ?? false),
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
-    'tasks.list': ({ status }) => service.list(status),
-    'tasks.get': ({ id }) => service.get(id),
+    'tasks.list': ({ status }, connection) => service.list(status).filter((task) => readsTask(connection, task)),
+    'tasks.get': ({ id }, connection) => {
+      const task = service.get(id)
+      if (!readsTask(connection, task)) throw new Rejection('agent-client-unsupported', '请更新客户端后查看此任务')
+      return task
+    },
     'tasks.create': (params, connection) => {
       // A squad is set up on the computer, with the agent profiles it runs.
       if (connection.mobile && params.squadId) throw new Rejection('mobile-not-allowed', 'squads are set up on the computer')

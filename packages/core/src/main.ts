@@ -71,7 +71,7 @@ import { TodoStore } from './todo-store'
 import { DiscussionService } from './discussion-service'
 import { DiscussionPresetService } from './discussion-preset-service'
 import { DiscussionPresetStore } from './discussion-preset-store'
-import { readsAgent, startRpcServer, type RpcServer } from './rpc-server'
+import { readsAgent, readsTask, startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
@@ -394,7 +394,9 @@ const service = new TaskService(
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
-      server?.broadcast('tasks.changed', { task: event.task })
+      for (const connection of server?.connections ?? []) {
+        if (readsTask(connection, event.task)) connection.notify('tasks.changed', { task: event.task })
+      }
       if (event.reviewNotice) {
         for (const connection of server?.connections ?? []) {
           if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
@@ -774,7 +776,9 @@ const squads = new SquadService(new SquadStore(paths.database), service, convers
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
   profile: (profile) => {
-    server?.broadcast('agentProfiles.changed', { profile })
+    for (const connection of server?.connections ?? []) {
+      if (readsAgent(connection, profile.agent)) connection.notify('agentProfiles.changed', { profile })
+    }
     // An archived agent's routines would only fail at their next occurrence.
     if (profile.archivedAt !== null) routines.pauseFor(profile.id)
     service.profileChanged(profile)

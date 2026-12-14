@@ -222,6 +222,31 @@ describe('ConversationService', () => {
     })
   })
 
+  it('keeps existing tasks and profiles readable for clients without OpenClaw', async () => {
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    try {
+      const codex = profiles.save({ name: 'Codex', agent: 'codex', capability: 'develop' })
+      const claw = profiles.save({ name: 'OpenClaw', agent: 'openclaw', capability: 'develop' })
+      const unassigned = tasks.create('Unassigned')
+      const ordinary = tasks.create('Codex task', { agent: 'codex' })
+      const hidden = tasks.create('OpenClaw task', { agent: 'openclaw' })
+      const planned = tasks.update(tasks.create('Saved plan', { agent: 'codex' }).id, {
+        plan: { agent: 'openclaw', markdown: 'Plan', approved: false, stageId: null, requestId: null, createdAt: 1 }
+      })
+      await withLimits(async (limits) => {
+        const rpc = chatRpc(limits, profiles)
+        const current = { ...connection }
+        await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION, reads: ['agent-openclaw'] }, current)
+        expect((await rpc['agentProfiles.list']({}, connection)).map((profile) => profile.id)).toEqual([codex.id])
+        expect((await rpc['agentProfiles.list']({}, current)).map((profile) => profile.id).sort()).toEqual([codex.id, claw.id].sort())
+        expect((await rpc['tasks.list']({}, connection)).map((task) => task.id).sort()).toEqual([unassigned.id, ordinary.id].sort())
+        expect((await rpc['tasks.list']({}, current)).map((task) => task.id).sort()).toEqual([unassigned.id, ordinary.id, hidden.id, planned.id].sort())
+        expect(() => rpc['tasks.get']({ id: hidden.id }, connection)).toThrow(expect.objectContaining({ reason: 'agent-client-unsupported' }))
+        expect(await rpc['tasks.get']({ id: hidden.id }, current)).toMatchObject({ id: hidden.id })
+      })
+    } finally { await profiles.close() }
+  })
+
   it('never opens a Gateway session to discover OpenClaw models, even on refresh', async () => {
     const probe = vi.spyOn(chatCatalog, 'probeChatCatalog').mockResolvedValue(null)
     expect(await service.chatCatalog('openclaw')).toBeNull()

@@ -6,6 +6,7 @@ import { ZodError } from 'zod'
 import {
   agentDescriptor,
   type AgentKind,
+  type Task,
   LEGACY_USAGE_WINDOW_KINDS,
   MOBILE_NOTIFICATIONS,
   RPC_ERROR,
@@ -50,9 +51,13 @@ export type Connection = {
   reads?: ReadonlySet<string>
 }
 
-export function readsAgent(connection: Connection, agent: AgentKind): boolean {
-  const required = agentDescriptor(agent).clientRead
+export function readsAgent(connection: Connection, agent: AgentKind | null | undefined): boolean {
+  const required = agent && agentDescriptor(agent).clientRead
   return !required || connection.reads?.has(required) === true
+}
+
+export function readsTask(connection: Connection, task: Pick<Task, 'agent' | 'plan'>): boolean {
+  return readsAgent(connection, task.agent) && readsAgent(connection, task.plan?.agent)
 }
 
 // Holds a connection, for good, to the tools of one conversation opened for a chat platform's
