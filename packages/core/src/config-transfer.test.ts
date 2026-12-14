@@ -636,4 +636,19 @@ describe('portable config transfer', () => {
     expect(result.imported).toHaveLength(150)
     expect(target.commands).toHaveLength(150)
   })
+
+  it('reserves encoded space for the paths actually carried by the export', () => {
+    const source = harness()
+    const prompt = '\u0001'.repeat(20_000)
+    for (let index = 0; index < 140; index++) {
+      source.commandStore.save({ name: `cmd-${index}`, description: '', prompt, projectPath: null })
+    }
+    for (let index = 0; index < 500; index++) {
+      const projectPaths = Array.from({ length: 4 }, (_, folder) => `/项目/${index}/${folder}`)
+      source.profiles.save({ name: `agent-${index}`, agent: 'codex', projectPaths })
+    }
+
+    expect(source.service.export(['chatCommands']).chatCommands).toHaveLength(140)
+    expect(() => source.service.export(['agents', 'chatCommands'])).toThrow(expect.objectContaining({ reason: 'config-transfer-too-large' }))
+  })
 })
