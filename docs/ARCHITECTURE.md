@@ -144,7 +144,7 @@ CNB 检查来自确切 head SHA 的 `/-/git/commit-statuses/{sha}`，未知状�
 
 侧栏「智能体」分为「我的智能体」和「团队」。智能体保存名称、擅长的工作与调用时机、工作指令、外部智能体、模型与思考级别、服务商、只读或开发能力、技能与 MCP 选择，以及允许调用的智能体。技能与 MCP 可沿用外部智能体的设置，也可独立选择；MCP 仍受全局启用和外部智能体适用范围约束。智能体按需运行，创建智能体不启动进程；归档后不能用于新会话和新委派，已有运行的配置快照保留。普通会话右键可「保存为智能体」。
 
-**删除**（core 声明 `agent-profile-deletion`）：桌面端在已归档卡片的「⋯」中提供「永久删除」。core 在预览和删除时检查进行中的工作，以及仍引用它的团队、定时任务、来源自动化、群聊配置和平台接入。没有依赖时，在同一事务中删除配置和记忆，并从其他智能体的「允许调用」名单移除。原名可以重新使用，会话、任务和委派记录里的快照保留。core 广播 `agentProfiles.deleted`，手机只接收通知，不开放删除操作。
+**删除**（core 声明 `agent-profile-deletion`）：桌面端在已归档卡片的「⋯」中提供「永久删除」。core 声明 `agent-profile-active-deletion` 时，使用中的卡片也提供「永久删除」。core 在预览和删除时检查进行中的工作，以及仍引用它的团队、定时任务、来源自动化、群聊配置和平台接入。没有依赖时，在同一事务中删除配置和记忆，并从其他智能体的「允许调用」名单移除。原名可以重新使用，会话、任务和委派记录里的快照保留。core 广播 `agentProfiles.deleted`，手机只接收通知，不开放删除操作。
 
 **分组**（core 声明 `agent-groups`）只用来在列表里整理智能体，像归档一样是列表上的操作，编辑器里没有分组字段。分组是独立的记录（`AgentGroup`：名称 1–40 字，不分大小写不能重名），存在 core 的 `agent_groups` 表，按名称排序（中文按拼音，数字按大小），不能手动排序；智能体在自己的数据里记 `groupId`，最多属于一个分组，旧数据没有这个字段即未分组，升级不改写任何记录。`AgentProfileFields` 不含 `groupId`，所以编辑器保存、Markdown 导入导出、模板和 MCP 工具都碰不到它，保存已有智能体时分组不变，归档也不变；只有 `agentProfiles.setGroup`（一次移动多个，`groupId: null` 移出分组）和新建时 `agentProfiles.save` 带的 `groupId` 会设置它。`agentGroups.save` 新建或改名，`agentGroups.delete` 删除分组并在同一个事务里把其中的智能体改回未分组；分组变动广播 `agentGroups.changed`（全部分组），被移动的智能体各发一次 `agentProfiles.changed`。这几个方法不开放给手机。
 
@@ -781,6 +781,8 @@ Kiro CLI（`kiro`）使用官方 `kiro-cli acp --agent-engine=v3` 和通用 ACP 
 
 商汤小浣熊（`raccoon`）运行桌面版自带的 box-agent（macOS 的 `商汤小浣熊.app`、Windows 安装目录下的 `resources/box-agent-runtime`，或 PATH 上的 `box-agent-acp`），经一个桥（`raccoon-bridge-main.ts`，打包为 `raccoon-bridge.mjs`）：box-agent 只在打开会话时从 `_meta` 读模型（绑定到 Antumi 写的模型档案，思考档位才生效）、思考档位和权限模式，也不发会话配置，所以桥给每次打开加上 `_meta`、按模型目录补上配置项，`session/set_config_option` 由桥以新的 `_meta` 恢复会话（`session/resume` 不重放历史）后再应答；它还去掉回复末尾给自家应用的 `action_hint` 块和没有开始过的工具调用的更新（用量、输出快照等记账）。它的家目录（`BOX_AGENT_HOME`）是 Antumi 自己的 `~/.antumi/raccoon`，各会话共用以便恢复彼此的会话；登录从桌面版的 `~/.office-raccoon/agent/config/auth.json` 复制，去掉 refresh token，免得 box-agent 刷新时用掉桌面版的；MCP 只从配置文件读，所以每个进程写一份自己的。
 
+OpenClaw 使用官方 `openclaw acp` 桥接用户已配置的 Gateway。默认由桥为每个新会话分配独立的 Gateway 键，重开优先走 `session/resume`。ACP 模式表示思考强度，权限由 Gateway 管理，Antumi 只接收它转交的命令审批。桥拒绝会话级 MCP，因此不传服务器，也不提供依赖 Antumi MCP 的委派工具。见 [OpenClaw](OPENCLAW.md)。
+
 ### 项目 Star
 
 设置 → 支持与反馈集中提供项目地址、GitHub Star 和 GitHub Issues 反馈入口，交流尚未开放时显示文字占位；关于页保留版本、更新、连接状态、Git 与快捷键。支持页可查询并为 `flyhero/antumi` 点 Star。desktop 仅调用 `support.starStatus` / `support.star`，通过 `project-star` 能力判断 core 是否支持；旧 core 只提供 GitHub 网页入口。状态不写入本机偏好，进入支持页或返回窗口时自动检查，以 GitHub 的响应为准，不提供手动检测按钮。
@@ -852,13 +854,15 @@ Agent 可用之后、任务来源之前是「接着聊」一步：从零用一�
 
 ### 技能库
 
-设置 → 任务 → 技能 管理 Agent Skills（`SKILL.md` 目录）。core 从 https 地址 `git clone` 到 `~/.antumi/skills/repos/<id>/`，固定在安装时的提交（detached HEAD），把扫描到的技能写进 `skills.json`。依次递归扫描 `skills/`、`.agents/skills/`、`.claude/skills/`、`.codex/skills/`，取第一个包含 `SKILL.md` 的集合，支持 `skills/<分类>/<名字>/SKILL.md` 等多层布局；都没有再看根目录的 `SKILL.md`，整个仓库是一个技能，名字取 frontmatter 的 `name`（目录是仓库名，对不上也不算错）；仍没有就递归扫描仓库的其他子目录，兼容插件里的技能。遇到 `SKILL.md` 后不再扫描该技能内部的示例等文件，跳过隐藏目录、`node_modules`、`vendor` 和目录软链接，普通分类目录不列为缺失技能。同一集合中重名的技能标为不可用；没有可用技能时 core 返回具体的校验错误。「检查更新」只 fetch 并从 git 对象里读新版本的技能列表，使用同一套扫描规则；用户确认后才移动 pin，并记住上一个提交供回退。不改用户自己的 `~/.claude`、`~/.codex`。
+设置 → 扩展 → 技能 管理 Agent Skills（`SKILL.md` 目录）。core 从 https 地址 `git clone` 到 `~/.antumi/skills/repos/<id>/`，固定在安装时的提交（detached HEAD），把扫描到的技能写进 `skills.json`。依次递归扫描 `skills/`、`.agents/skills/`、`.claude/skills/`、`.codex/skills/`，取第一个包含 `SKILL.md` 的集合，支持 `skills/<分类>/<名字>/SKILL.md` 等多层布局；都没有再看根目录的 `SKILL.md`，整个仓库是一个技能，名字取 frontmatter 的 `name`（目录是仓库名，对不上也不算错）；仍没有就递归扫描仓库的其他子目录，兼容插件里的技能。遇到 `SKILL.md` 后不再扫描该技能内部的示例等文件，跳过隐藏目录、`node_modules`、`vendor` 和目录软链接，普通分类目录不列为缺失技能。同一集合中重名的技能标为不可用；没有可用技能时 core 返回具体的校验错误。「检查更新」只 fetch 并从 git 对象里读新版本的技能列表，使用同一套扫描规则；用户确认后才移动 pin，并记住上一个提交供回退。不改用户自己的 `~/.claude`、`~/.codex`。
 
-推荐列表是 core 里写死的一小份（`skills-recommended.ts`），不是市场。除此之外，「搜索技能市场」查开放索引 [skills.sh](https://skills.sh) 的公开 `/api/search`（feature `skills-search`，由 core 出网，无需密钥；`/api/v1` 的排行榜要 token，不用）。registry 一条记录是某个仓库里的一个技能，core 按仓库（GitHub `owner/repo`）归并成一行并校验是干净的 `owner/repo`（`skills-search.ts`）；安装走的还是上面的 `git clone` 整仓库、固定提交那条路，所以命中的是技能所在的仓库，不是单个技能。GitHub 仓库的大小写、`.git` 后缀和尾斜杠统一成同一个身份，其他 Git 服务器保留原地址语义；core 安装去重、推荐和搜索的已安装状态共用 `skillRepositoryUrl`。页面分为「已安装」和「发现技能」，发现页里的推荐、搜索和填地址安装用标签切换；推荐中的已安装仓库保留并显示管理入口。
+「从文件夹导入」（feature `skills-import-folder`）通过 `skills.importFolder` 选择 core 所在机器上的单个技能，连接 SSH 时用服务器目录选择器。文件夹根目录须有 `SKILL.md`，按单技能仓库的规则校验。只读这个文件和 `scripts/`、`references/`、`assets/` 中的普通文件，跳过软链接、隐藏项、`node_modules`、`vendor` 和 `__pycache__`，拒绝硬链接。core 在自己的技能库内把这些内容存成 Git 提交，原目录无需 Git，`skills.install` 仍只接受 https。锁里的 `url` 记录原目录的绝对路径。「检查更新」时重新读取原目录，预览后确认才切换版本。启用、分配、回退和移除沿用仓库流程，原文件夹不随之改动。
+
+推荐列表是 core 里写死的一小份（`skills-recommended.ts`），不是市场。除此之外，「搜索技能市场」查开放索引 [skills.sh](https://skills.sh) 的公开 `/api/search`（feature `skills-search`，由 core 出网，无需密钥；`/api/v1` 的排行榜要 token，不用）。registry 一条记录是某个仓库里的一个技能，core 按仓库（GitHub `owner/repo`）归并成一行并校验是干净的 `owner/repo`（`skills-search.ts`）；安装走的还是上面的 `git clone` 整仓库、固定提交那条路，所以命中的是技能所在的仓库，不是单个技能。GitHub 仓库的大小写、`.git` 后缀和尾斜杠统一成同一个身份，其他 Git 服务器保留原地址语义；core 安装去重、推荐和搜索的已安装状态共用 `skillRepositoryUrl`。「已安装」「本机技能」与推荐、搜索、填地址安装、从文件夹导入并列为标签；推荐中的已安装仓库保留并显示管理入口。
 
 启用策略（feature `skills-activation`）存在每个仓库可选的 `activation` 字段，由 `skills.setActivation` 修改：`mode: all | selected` 决定全部启用还是自选 `skills`；`agents: null` 表示全部兼容 Agent，自动覆盖以后新增的技能兼容 Agent，数组则只包含指定的 Agent。新安装默认自选空列表、适用全部兼容 Agent，安装后打开启用设置；自选与指定 Agent 都有全选和清空。支持情况来自 descriptor。保存前 core 与界面都检查技能名和 Agent 范围的交集，同一 Agent 中重名的来源不能同时启用，界面可跳转管理冲突来源。旧锁缺少 `activation` 时继续由可写 Obsidian 知识库选择 `obsidian-markdown`；一旦显式保存就以用户设置为准，清空选择可关闭这一旧行为。
 
-检查更新跟随远端当前的默认 HEAD，从提交对象读新列表，预览新增、移除和修改（包含技能目录里的脚本、参考文件变化）。更新先检查目标版本是否可用以及是否引入重名；已启用技能被移除或失效时需要显式确认。自选模式保留仍可用的选择，新增默认关闭；全部启用模式在用户确认更新后包含新增技能。切换或保存失败会恢复原 checkout，重启时以锁文件里的提交恢复，回退时也恢复上一次启用策略。运行中的 Agent 保留原 bundle，配置变化在下次启动生效。
+Git 仓库检查更新跟随远端当前的默认 HEAD，从提交对象读新列表，预览新增、移除和修改（包含技能目录里的脚本、参考文件变化）。更新先检查目标版本是否可用以及是否引入重名；已启用技能被移除或失效时需要显式确认。自选模式保留仍可用的选择，新增默认关闭；全部启用模式在用户确认更新后包含新增技能。切换或保存失败会恢复原 checkout，重启时以锁文件里的提交恢复，回退时也恢复上一次启用策略。运行中的 Agent 保留原 bundle，配置变化在下次启动生效。
 
 交给 Agent 的是**bundle**（`bundles/<key>/`）：`SkillsLibrary.bundleForAgent` 按仓库策略、兼容能力和目标 Agent 选技能，再复制技能自己的目录（仓库本身是技能时就是整个仓库；跳过软链接和 `.git`，限 32 MiB），同时写成 Claude Code 插件（`.claude-plugin/plugin.json` + `skills/`）和 `.agents/skills/` 两种布局；`key` 是技能及其提交的哈希，同样的选择得到同一个目录，提示词缓存得以保温，更新或回退后自然换新目录。descriptor 的 `capabilities.skills` 说明这个 Agent 能否接收 bundle，adapter 决定怎么交（`AgentLaunch.skills`）：Claude Code 用 `--plugin-dir`，Cursor 用 `--add-dir`，OpenCode 写进 `OPENCODE_CONFIG_CONTENT` 的 `skills`，Pi 用 `--skill`，DeepSeek Harness 写入运行配置，Codex 在握手后、开线程和 `skills/list` 之前用 app-server 的 `skills/extraRoots/set` 把 `.agents/skills` 加为技能根目录（只在这个 app-server 进程的内存里，不写 `CODEX_HOME`；技能名带插件前缀 `antumi-skills:`；每个进程只发一次，它引起的 `skills/changed` 只重新列技能；旧版 Codex 不认这个方法时提示一句，照常启动）；Antigravity 暂不支持。损坏或手动修改的锁若含重名，启动时跳过冲突名并记日志，仍加载其他技能；bundle 建不出来只记进 wire log，不阻止 Agent 启动。
 
