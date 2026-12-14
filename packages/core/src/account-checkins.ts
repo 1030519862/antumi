@@ -8,8 +8,8 @@ import type { AgentAccountStore } from './agent-accounts'
 // with what the account reads it with (a token the user gave it, or its own sign-in): asks the service whether the day is open
 // and unclaimed, and claims only then.
 
-// auth: what the account claims with now, null where it has nothing to claim with; asked only once the account is due a try, and
-// again after the status, just before the claim: a choice turned off or a sign-in changed meanwhile claims nothing this round.
+// auth identifies the opted-in account before checking whether its user is due, and is read again
+// before claiming because the sign-in or the user's choice can change during the status request.
 export type CheckinAccount = { id: string; claims: boolean; auth(): Promise<CreditsAuth | null> }
 
 export type CheckinDeps = {
@@ -52,12 +52,12 @@ export function claimNote(claim: CheckinClaim): string {
 }
 
 export class AccountCheckins {
-  // The day each account was settled for: claimed, or the service said it is done, not open, or not this computer's to claim.
-  private readonly settled = new Map<string, string>()
+  // A day settled for a user stays settled even if their token renews.
+  private readonly settled = new Map<string, { userId: string; day: string }>()
   // An account whose sign-in was refused, with its token: not tried again until it holds another.
   private readonly refused = new Map<string, string>()
   // When an account that failed may be tried again.
-  private readonly retryAt = new Map<string, number>()
+  private readonly retryAt = new Map<string, { userId: string; at: number }>()
 
   constructor(private readonly deps: CheckinDeps) {}
 
@@ -68,26 +68,29 @@ export class AccountCheckins {
   async run(): Promise<void> {
     const today = this.day()
     for (const account of this.deps.accounts()) {
-      if (!account.claims || this.settled.get(account.id) === today) continue
-      const retry = this.retryAt.get(account.id)
-      if (retry !== undefined && this.deps.now() < retry) continue
+      if (!account.claims) continue
       const auth = await account.auth()
       if (!auth || this.refused.get(account.id) === auth.token) continue
+      const settled = this.settled.get(account.id)
+      if (settled?.userId === auth.userId && settled.day === today) continue
+      const retry = this.retryAt.get(account.id)
+      if (retry?.userId === auth.userId && this.deps.now() < retry.at) continue
       await this.one(account, auth, today)
     }
   }
 
   private async one(account: CheckinAccount, auth: CreditsAuth, today: string): Promise<void> {
     const { id } = account
+    const settled = { userId: auth.userId, day: today }
     try {
       const status = await this.deps.status(auth)
       this.deps.seen?.(id, auth, { reading: status })
       if (!checkinDue(status)) {
         // Done already today, open but not this computer's to claim, or not running: nothing to claim. The first two settle the
         // day; one that is not running is asked again at the next run, since it may open.
-        if (status?.checkedIn) this.settled.set(id, today)
+        if (status?.checkedIn) this.settled.set(id, settled)
         else if (status?.blocked) {
-          this.settled.set(id, today)
+          this.settled.set(id, settled)
           this.deps.note(id, claimNote({ claimed: false, reason: status.blocked }), false)
         }
         this.retryAt.delete(id)
@@ -100,7 +103,7 @@ export class AccountCheckins {
       this.deps.seen?.(id, auth, { claim })
       this.retryAt.delete(id)
       // Claimed, or an answer that settles the day: done already, not open, or not this computer's to claim.
-      this.settled.set(id, today)
+      this.settled.set(id, settled)
       this.deps.note(id, claimNote(claim), claim.claimed || claim.reason === 'already-claimed')
     } catch (error) {
       if (error instanceof UsageFetchError && error.code === 'auth-expired') {
@@ -108,7 +111,7 @@ export class AccountCheckins {
         this.refused.set(id, auth.token)
         return
       }
-      this.retryAt.set(id, this.deps.now() + (this.deps.retryAfter?.(error) ?? RETRY_AFTER_MS))
+      this.retryAt.set(id, { userId: auth.userId, at: this.deps.now() + (this.deps.retryAfter?.(error) ?? RETRY_AFTER_MS) })
     }
   }
 }

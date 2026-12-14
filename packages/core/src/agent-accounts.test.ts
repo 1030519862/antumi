@@ -10,7 +10,7 @@ import * as antigravityBackend from './agents/antigravity/antigravity-backend'
 import { refreshHash, writePrivateJson } from './agents/antigravity/antigravity-credentials'
 import type { CredentialRecord } from './credential-store'
 import type { BrowserSignInFlow, Session } from './agents/browser-sign-in'
-import type { CheckinClaim } from './agents/agent-adapter'
+import type { CheckinClaim, CheckinReading, CreditsAuth } from './agents/agent-adapter'
 import { readableUsage, UsageService } from './usage-service'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
 import { UsageFetchError, type UsageReading } from './usage-source'
@@ -18,6 +18,12 @@ import { writeTestNodeCommand } from './test-node-command'
 
 const originalAdapterOf = adapters.adapterOf
 const NOW = 1_790_000_000_000
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
 
 const usage = (account: string, usedPercent: number): AgentUsage => ({
   agent: 'claude', account, status: 'ok', plan: null, error: null, updatedAt: NOW, resetCredits: null,
@@ -1660,7 +1666,8 @@ describe('AgentAccountStore', () => {
     expect(claim).toMatchObject({ outcome: 'claimed', credit: 100, status: { state: 'checked-in', day: '2026-12-09' } })
     expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'checked-in' })
     expect(status).toHaveBeenCalledTimes(3)
-    // A claim this computer cannot make is an answer, kept as an open day it cannot claim.
+    // The next day, a claim this computer cannot make is kept as an open day it cannot claim.
+    vi.setSystemTime(Date.parse('2026-12-09T16:30:00Z'))
     claimed = false
     claimToday.mockResolvedValueOnce({ claimed: false, reason: 'device-missing' })
     signIn(traeOwn, { access_token: 'jwt-own-3', region: 'CN', user_name: 'me', user_id: 'user-a' })
@@ -1680,6 +1687,62 @@ describe('AgentAccountStore', () => {
     expect(again.list().checkinAgents).toEqual(['trae'])
     await settled(accounts)
     vi.useRealTimers()
+  })
+
+  it.each([false, true])('drops a manual TRAE check-in if disabled during sign-in loading (re-enabled: %s)', async (reenabled) => {
+    const adapter = adapters.adapterOf('trae')
+    const started = deferred<void>()
+    const auth = deferred<CreditsAuth>()
+    const claim = vi.fn(async (): Promise<CheckinClaim> => ({ claimed: true, credit: 100, streakDays: null }))
+    vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
+      ? { ...adapter, accounts: {
+        ...adapter.accounts!,
+        checkinAuth: () => { started.resolve(); return auth.promise },
+        checkin: { timezone: 'Asia/Shanghai', status: async () => null, claim }
+      } }
+      : originalAdapterOf(agent))
+    const checkinChanged = vi.fn()
+    const accounts = store({ checkinChanged })
+    await accounts.setCheckinEnabled('trae', true)
+    const pending = accounts.claimCheckin('trae', 'default')
+    await started.promise
+    await accounts.setCheckinEnabled('trae', false)
+    if (reenabled) await accounts.setCheckinEnabled('trae', true)
+    auth.resolve({ origin: 'https://example.invalid', token: 'test-token', userId: 'user-a' })
+
+    await expect(pending).rejects.toMatchObject({ reason: 'account-checkin-disabled' })
+    expect(claim).not.toHaveBeenCalled()
+    expect(checkinChanged).not.toHaveBeenCalled()
+  })
+
+  it('keeps a completed TRAE check-in when older page and background readings come back unclaimed', async () => {
+    const adapter = adapters.adapterOf('trae')
+    const auth = { origin: 'https://example.invalid', token: 'test-token', userId: 'user-a' }
+    let signedIn = auth
+    const started = deferred<void>()
+    const reading = deferred<CheckinReading>()
+    const openDay = { active: true, checkedIn: false, streakDays: null }
+    vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
+      ? { ...adapter, accounts: {
+        ...adapter.accounts!,
+        checkinAuth: async () => signedIn,
+        checkin: { timezone: 'Asia/Shanghai', status: () => { started.resolve(); return reading.promise }, claim: async () => ({ claimed: true, credit: 100, streakDays: null }) }
+      } }
+      : originalAdapterOf(agent))
+    const checkinChanged = vi.fn()
+    const accounts = store({ checkinChanged })
+    await accounts.setCheckinEnabled('trae', true)
+    await accounts.setCheckin('trae', 'default', true)
+    const pending = accounts.checkinStatus('trae', 'default')
+    await started.promise
+    signedIn = { ...auth, token: 'renewed-token' }
+    accounts.recordCheckin('trae', 'default', signedIn, { claim: { claimed: true, credit: 100, streakDays: null } })
+    accounts.recordCheckin('trae', 'default', auth, { reading: openDay })
+    reading.resolve(openDay)
+
+    expect(await pending).toMatchObject({ state: 'checked-in' })
+    expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'checked-in' })
+    expect(checkinChanged).toHaveBeenCalledExactlyOnceWith('trae', 'default', expect.objectContaining({ state: 'checked-in' }))
   })
 
   it('keeps a TRAE account’s daily claim to the user it was turned on for, and drops every one with the check-in switch', async () => {

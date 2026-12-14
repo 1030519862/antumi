@@ -13,6 +13,7 @@ export function AccountCheckinRow({ account }: { account: AgentAccount }) {
   const [feedback, setFeedback] = useState('')
   const now = useNow(60_000)
   const lifetime = useRef<AbortSignal>(null)
+  const updates = useRef(0)
   useEffect(() => {
     const mounted = new AbortController()
     lifetime.current = mounted.signal
@@ -22,16 +23,19 @@ export function AccountCheckinRow({ account }: { account: AgentAccount }) {
   // What core read or claimed for this account meanwhile (the daily claim, or another window), shown without asking again.
   const rpc = useCore((s) => s.rpc)
   useEffect(() => rpc?.on('accounts.checkinChanged', (changed) => {
-    if (changed.agent === agent && changed.id === id) setStatus(changed.status)
+    if (changed.agent !== agent || changed.id !== id) return
+    updates.current++
+    setStatus(changed.status)
   }), [rpc, agent, id])
 
   const reading = status === undefined || checkinDayChanged(status, now)
   useEffect(() => {
     if (!reading || claiming) return
     const signal = lifetime.current
+    const before = updates.current
     setFeedback('')
     void accountCheckinStatus(agent, id).then((result) => {
-      if (!signal?.aborted) setStatus(result)
+      if (!signal?.aborted && updates.current === before) setStatus(result)
     })
   }, [agent, id, reading, claiming])
 

@@ -146,7 +146,8 @@ export class AgentAccountStore {
   private saved: Saved[] = []
   private active: Partial<Record<AgentKind, string>> = {}
   private autoSwitch = true
-  private checkinAgents: AgentKind[] = []
+  // Each entry represents one enabling of the feature, including across a quick off/on.
+  private readonly checkinAgents = new Map<AgentKind, object>()
   private readonly signedIn = new Map<string, boolean>()
   private readonly stableIdentities = new Map<string, string>()
   // The site each signed-in account's own sign-in says it is at (checkIdentity), for one with none saved: shown, and never what
@@ -172,7 +173,7 @@ export class AgentAccountStore {
   // account's slot, another token, or another day.
   private readonly checkins = new Map<string, { creditsUpdatedAt: number; day: string; at: number; read: AccountCheckin }>()
   // The same, for an account that reads it with its own sign-in: by the token that sign-in held.
-  private readonly ownCheckins = new Map<string, { token: string; day: string; at: number; read: AccountCheckin }>()
+  private readonly ownCheckins = new Map<string, { token: string; userId: string; day: string; at: number; read: AccountCheckin }>()
   private lastCreditsStamp = 0
 
   constructor(
@@ -186,7 +187,14 @@ export class AgentAccountStore {
       const raw = await readJsonIfExists(this.file)
       const parsed = raw === undefined ? null : SavedFile.safeParse(raw)
       if (parsed && !parsed.success) console.error(`[antumi-core] ${this.file} is not a list of accounts; ignoring it until one is saved`)
-      if (parsed?.success) ({ accounts: this.saved, active: this.active, autoSwitch: this.autoSwitch, checkinAgents: this.checkinAgents = [] } = parsed.data)
+      if (parsed?.success) {
+        const { accounts, active, autoSwitch, checkinAgents = [] } = parsed.data
+        this.saved = accounts
+        this.active = active
+        this.autoSwitch = autoSwitch
+        this.checkinAgents.clear()
+        for (const agent of checkinAgents) this.checkinAgents.set(agent, {})
+      }
     } catch (error) {
       console.error(`[antumi-core] cannot read ${this.file}:`, error instanceof Error ? error.message : error)
     }
@@ -221,7 +229,7 @@ export class AgentAccountStore {
       }),
       active: Object.fromEntries(AGENT_KINDS.filter(accountsSupported).map((agent) => [agent, this.activeOf(agent)])),
       autoSwitch: this.autoSwitch,
-      checkinAgents: [...this.checkinAgents]
+      checkinAgents: [...this.checkinAgents.keys()]
     }
   }
 
@@ -538,7 +546,7 @@ export class AgentAccountStore {
   // Whether the user turned on the check-in of an agent whose accounts claim it with their own sign-in: until then nothing reads
   // their sign-in for it.
   private checkinEnabled(agent: AgentKind): boolean {
-    return this.checkinAgents.includes(agent)
+    return this.checkinAgents.has(agent)
   }
 
   // An own-sign-in account's daily claim: turned on, at a site with a check-in, for the user it was turned on for. The user its
@@ -554,7 +562,9 @@ export class AgentAccountStore {
   // user signed in. Asked again just before it claims, so a switch turned off or another user signed in meanwhile claims nothing.
   async checkinClaimAuth(agent: AgentKind, id: string): Promise<CreditsAuth | null> {
     if (!this.ownClaims(agent, id)) return null
+    const permission = this.checkinAgents.get(agent)
     const auth = await this.checkinAuth(agent, id)
+    if (this.checkinAgents.get(agent) !== permission) return null
     if (!auth || auth === 'unsupported' || auth.userId !== this.find(agent, id)?.checkinUser) return null
     return this.ownClaims(agent, id) ? auth : null
   }
@@ -649,30 +659,50 @@ export class AgentAccountStore {
     if (!agentDescriptor(agent).accountCheckin) throw new Rejection('account-checkin-unsupported', `${agentDescriptor(agent).label} 没有每日签到`)
     support(agent)
     return this.serially(async () => {
-      this.checkinAgents = enabled ? [...new Set([...this.checkinAgents, agent])] : this.checkinAgents.filter((each) => each !== agent)
-      if (!enabled) for (const slot of [...this.ownCheckins.keys()]) if (slot.startsWith(`${agent}/`)) this.ownCheckins.delete(slot)
-      await this.write(enabled ? this.saved : this.saved.map((each) => each.agent === agent && each.checkin ? { ...each, checkin: false, checkinUser: undefined } : each))
+      const previous = this.checkinAgents.get(agent)
+      if (enabled === Boolean(previous)) return this.list()
+      if (enabled) this.checkinAgents.set(agent, {})
+      else {
+        this.checkinAgents.delete(agent)
+        for (const slot of this.ownCheckins.keys()) if (slot.startsWith(`${agent}/`)) this.ownCheckins.delete(slot)
+      }
+      try {
+        await this.write(enabled ? this.saved : this.saved.map((each) => each.agent === agent && each.checkin ? { ...each, checkin: false, checkinUser: undefined } : each))
+      } catch (error) {
+        if (previous) this.checkinAgents.set(agent, previous)
+        else this.checkinAgents.delete(agent)
+        throw error
+      }
       return this.list()
     })
   }
 
-  private requireCheckinEnabled(agent: AgentKind): void {
+  private requireCheckinEnabled(agent: AgentKind, permission?: object): void {
     const own = agentDescriptor(agent).accountCheckin
     if (own && !this.checkinEnabled(agent)) throw new Rejection('account-checkin-disabled', `先在账号页打开「${own.enable.label}」`)
+    if (permission && permission !== this.checkinAgents.get(agent)) throw new Rejection('account-checkin-disabled', '签到设置已更改，请重试')
   }
 
   // What the daily claim read or claimed for an own-sign-in account, kept as the page's reading is, and said to open pages.
   recordCheckin(agent: AgentKind, id: string, auth: CreditsAuth, seen: { reading: CheckinReading | null } | { claim: CheckinClaim }): void {
     const checkin = adapterOf(agent).accounts?.checkin
-    if (!checkin || !this.checkinEnabled(agent) || !this.find(agent, id)) return
+    if (!checkin || !this.ownClaims(agent, id) || this.find(agent, id)?.checkinUser !== auth.userId) return
     const now = Date.now()
     const day = dayIn(checkin.timezone, now)
     const status = 'reading' in seen
       ? checkinFrom(seen.reading, day, checkin.timezone, now)
       : seen.claim.claimed ? { ...checkinState('checked-in', day, checkin.timezone, now), streakDays: seen.claim.streakDays } : claimedState(seen.claim.reason, day, checkin.timezone, now)
-    if (status.state === 'error') return
-    this.ownCheckins.set(key(agent, id), { token: auth.token, day, at: now, read: status })
+    if (status.state !== 'error') this.rememberOwnCheckin(agent, id, auth, day, status)
+  }
+
+  private rememberOwnCheckin(agent: AgentKind, id: string, auth: CreditsAuth, day: string, status: AccountCheckin): AccountCheckin {
+    const slot = key(agent, id)
+    const previous = this.ownCheckins.get(slot)
+    const sameUser = previous && (previous.token === auth.token || (auth.userId && previous.userId === auth.userId))
+    if (sameUser && previous.day === day && previous.read.state === 'checked-in' && status.state !== 'checked-in') return previous.read
+    this.ownCheckins.set(slot, { token: auth.token, userId: auth.userId, day, at: status.checkedAt, read: status })
     this.deps.checkinChanged?.(agent, id, status)
+    return status
   }
 
   // The check-in service of an account's edition, where its descriptor says that edition has one.
@@ -755,7 +785,9 @@ export class AgentAccountStore {
     const checkin = adapterOf(agent).accounts?.checkin
     const timezone = checkin?.timezone ?? null
     if (!checkin) return checkinState('unsupported', null, timezone, now)
+    const permission = this.checkinAgents.get(agent)
     const auth = await this.checkinAuth(agent, id)
+    this.requireCheckinEnabled(agent, permission)
     if (auth === 'unsupported') return checkinState('unsupported', null, timezone, now)
     if (!auth) return checkinState('missing', null, timezone, now)
     const day = dayIn(checkin.timezone, now)
@@ -764,16 +796,18 @@ export class AgentAccountStore {
     // A device the service said already claimed today stays so for the day, as a day done does.
     const settled = held?.read.state === 'checked-in' || held?.read.state === 'not-eligible' || held?.read.state === 'ended' || held?.read.blocked === 'device-used'
     if (held && held.token === auth.token && held.day === day && (settled || now - held.at < CHECKIN_FRESH_MS)) return held.read
-    try {
-      const read = checkinFrom(await checkin.status(auth), day, checkin.timezone, now)
-      if (read.state !== 'error' && this.ownCheckins.get(slot) === held) {
-        this.ownCheckins.set(slot, { token: auth.token, day, at: now, read })
-        this.deps.checkinChanged?.(agent, id, read)
-      }
-      return read
-    } catch (error) {
-      return checkinFailure(error, timezone, now)
+    const read = await checkin.status(auth).then(
+      (status) => checkinFrom(status, day, checkin.timezone, now),
+      (error: unknown) => checkinFailure(error, timezone, now)
+    )
+    this.requireCheckinEnabled(agent, permission)
+    const latest = this.ownCheckins.get(slot)
+    if (latest && latest.day === day && latest !== held && read.state !== 'checked-in' &&
+        (latest.token === auth.token || (auth.userId && latest.userId === auth.userId))) return latest.read
+    if (read.state !== 'error' && (latest === held || (latest?.token === auth.token && latest.day === day))) {
+      return this.rememberOwnCheckin(agent, id, auth, day, read)
     }
+    return read
   }
 
   private async ownCheckinClaim(agent: AgentKind, id: string): Promise<AccountCheckinClaim> {
@@ -781,23 +815,22 @@ export class AgentAccountStore {
     const checkin = adapterOf(agent).accounts?.checkin
     const timezone = checkin?.timezone ?? null
     if (!checkin) return { outcome: 'failed', credit: null, status: checkinState('unsupported', null, timezone, now) }
+    const permission = this.checkinAgents.get(agent)
     const auth = await this.checkinAuth(agent, id)
+    this.requireCheckinEnabled(agent, permission)
     if (!auth || auth === 'unsupported') return { outcome: 'failed', credit: null, status: checkinState(auth ? 'unsupported' : 'missing', null, timezone, now) }
     const day = dayIn(checkin.timezone, now)
-    const slot = key(agent, id)
     try {
       const claim = await checkin.claim(auth)
       if (claim.claimed) {
-        const read = await checkin.status(auth).catch(() => null)
+        const read = this.checkinAgents.get(agent) === permission ? await checkin.status(auth).catch(() => null) : null
         const at = Date.now()
         const status: AccountCheckin = { state: 'checked-in', day, timezone, streakDays: read?.checkedIn ? read.streakDays ?? claim.streakDays : claim.streakDays, error: null, checkedAt: at }
-        this.ownCheckins.set(slot, { token: auth.token, day, at, read: status })
-        this.deps.checkinChanged?.(agent, id, status)
+        if (this.checkinAgents.get(agent) === permission) this.rememberOwnCheckin(agent, id, auth, day, status)
         return { outcome: 'claimed', credit: claim.credit, status }
       }
-      const status = claimedState(claim.reason, day, timezone, now)
-      this.ownCheckins.set(slot, { token: auth.token, day, at: now, read: status })
-      this.deps.checkinChanged?.(agent, id, status)
+      let status = claimedState(claim.reason, day, timezone, now)
+      if (this.checkinAgents.get(agent) === permission) status = this.rememberOwnCheckin(agent, id, auth, day, status)
       return { outcome: claim.reason, credit: null, status }
     } catch (error) {
       return { outcome: 'failed', credit: null, status: checkinFailure(error, timezone, now) }
@@ -1134,7 +1167,7 @@ export class AgentAccountStore {
   }
 
   private async write(accounts: Saved[]): Promise<void> {
-    await writePrivateJson(this.file, { version: 1, accounts, active: this.active, autoSwitch: this.autoSwitch, checkinAgents: this.checkinAgents })
+    await writePrivateJson(this.file, { version: 1, accounts, active: this.active, autoSwitch: this.autoSwitch, checkinAgents: [...this.checkinAgents.keys()] })
     this.saved = accounts
     this.deps.changed(this.list())
   }

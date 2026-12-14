@@ -86,17 +86,20 @@ import { useCore } from '../core-store'
 import { AccountCheckinRow } from './AccountCheckin'
 
 // A core that answers the page's reading of today's check-in, and can push what it read or claimed meanwhile.
-function connect(today: AccountCheckin) {
+function connect(today: AccountCheckin, deferred = false) {
   const asked: string[] = []
+  let reply: (() => void) | undefined
   const client = createRpcClient((frame) => {
     const request: unknown = JSON.parse(frame)
     if (!request || typeof request !== 'object' || !('id' in request) || !('method' in request)) return
     asked.push(String(request.method))
-    queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: today })))
+    const answer = () => client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: today }))
+    if (deferred) reply = answer
+    else queueMicrotask(answer)
   })
   const rpc: RpcConnection = { ...client, features: ['account-checkin-status', 'account-own-checkin'], close() {}, closed: new Promise(() => {}) }
   const push = (params: { agent: string; id: string; status: AccountCheckin }) => client.receive(JSON.stringify({ jsonrpc: '2.0', method: 'accounts.checkinChanged', params }))
-  return { rpc, asked, push }
+  return { rpc, asked, push, reply: () => reply?.() }
 }
 
 const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now())
@@ -122,6 +125,17 @@ afterEach(() => {
 })
 
 describe('today’s check-in row on an open account page', () => {
+  it('keeps the notification when an earlier status lookup answers later', async () => {
+    const core = connect(read('available'), true)
+    useCore.setState({ rpc: core.rpc, connection: 'connected' })
+    const row = await mount()
+    expect(core.asked).toEqual(['accounts.checkinStatus'])
+    await act(async () => { core.push({ agent: 'trae', id: 'default', status: read('checked-in') }) })
+    await act(async () => { core.reply() })
+    expect(row.textContent).toContain('今日已签到')
+    expect(button(row)).toBe(false)
+  })
+
   it('drops its button once the daily claim checks the account in, without the page asking again', async () => {
     const core = connect(read('available'))
     useCore.setState({ rpc: core.rpc, connection: 'connected' })

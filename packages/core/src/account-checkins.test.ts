@@ -29,6 +29,19 @@ const holding = (id: string, given: CreditsAuth | null, claims = true): CheckinA
 const on = (id: string): CheckinAccount => holding(id, auth(id))
 
 describe('the daily check-in, claimed for accounts the user turned it on for', () => {
+  it('reuses a settled day across token renewal and checks another user in the same slot', async () => {
+    let signedIn = auth('a')
+    const accounts: CheckinAccount[] = [{ id: 'default', claims: true, auth: async () => signedIn }]
+    const h = harness(accounts, { 't-a': { active: true, checkedIn: true, streakDays: null } })
+    await h.checkins.run()
+    signedIn = { ...signedIn, token: 'renewed' }
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a'])
+    signedIn = auth('b')
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'status t-b', 'claim t-b'])
+  })
+
   it('claims an account’s day once, and does not ask again that day', async () => {
     const h = harness([on('a')])
     await h.checkins.run()
