@@ -9,6 +9,8 @@ export type AgentModeText = { label: string; description: string }
 // the agent's rules here rather than re-encoding them, and a new agent is one more descriptor.
 export type AgentDescriptor = {
   label: string
+  // Required in system.hello reads before sending this agent to a client with a closed enum.
+  clientRead?: string
   translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'accountCheckin'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string
@@ -79,6 +81,8 @@ export type AgentDescriptor = {
     skills: boolean
     // Takes the user's MCP servers at its start, beside Antumi's (Settings → MCP).
     userMcp: boolean
+    // False when the agent cannot take Antumi's own server either (delegation, to-dos, memory).
+    antumiMcp?: false
     // The wires it can reach a third-party model provider over, the one it prefers first; none, and
     // it only runs on its own account.
     modelProviders: readonly ProviderWire[]
